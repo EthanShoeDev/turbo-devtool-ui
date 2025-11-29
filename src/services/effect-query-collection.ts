@@ -141,16 +141,27 @@ export function effectQueryCollectionOptions<
   },
 ): {
   collectionOptions: EffectQueryCollectionResult<TItem, TError, TKey>;
+  // queryOptions:
+  //   | EffectQueryUnusedSkipTokenOptionsResult<
+  //       TQueryFnData,
+  //       TError,
+  //       TQueryFnData
+  //     >
+  //   | EffectQueryDefinedInitialDataOptionsResult<
+  //       TQueryFnData,
+  //       TError,
+  //       TQueryFnData
+  //     >;
   queryOptions:
     | EffectQueryUnusedSkipTokenOptionsResult<
-        TQueryFnData,
+        Array<TItem>,
         TError,
-        TQueryFnData
+        Array<TItem>
       >
     | EffectQueryDefinedInitialDataOptionsResult<
-        TQueryFnData,
+        Array<TItem>,
         TError,
-        TQueryFnData
+        Array<TItem>
       >;
 } {
   const {
@@ -226,6 +237,16 @@ export function effectQueryCollectionOptions<
     collectionOptions: queryCollectionOptions(
       collectionConfig,
     ) as unknown as EffectQueryCollectionResult<TItem, TError, TKey>,
-    queryOptions: wrappedOptions,
+    queryOptions: wrappedOptions as unknown as
+      | EffectQueryUnusedSkipTokenOptionsResult<
+          Array<TItem>,
+          TError,
+          Array<TItem>
+        >
+      | EffectQueryDefinedInitialDataOptionsResult<
+          Array<TItem>,
+          TError,
+          Array<TItem>
+        >,
   };
 }

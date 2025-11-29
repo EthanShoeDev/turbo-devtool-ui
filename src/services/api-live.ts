@@ -20,6 +20,7 @@ import {
   PackageJsonSchema,
   TurboConfSchema,
   TurboLsOutputJsonSchema,
+  type UpdatePackageDetailsPayloadSchema,
 } from '@/services/api-contract';
 
 export const BASE_PREFIX = '/api';
@@ -219,10 +220,96 @@ const ensureTurboConfigUsesJsonc = (packageName: string) =>
     return;
   });
 
-const updatePackageDetails = (packageName: string) =>
+const updatePackageDetails = (
+  packageName: string,
+  payload: typeof UpdatePackageDetailsPayloadSchema.Type,
+) =>
   Effect.gen(function* () {
     const pkgPath = yield* resolvePathFromPackageName(packageName);
-    yield* Effect.log(`Updating package details for ${pkgPath}`); // TODO: update package details
+    yield* Effect.log(`Updating package details for ${pkgPath}`);
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    // Update package.json scripts if provided
+    if (payload.packageJsonScripts) {
+      const packageJsonPath = path.join(
+        WORKING_DIRECTORY,
+        pkgPath,
+        'package.json',
+      );
+      const packageJsonRaw = yield* fs.readFileString(packageJsonPath);
+      const packageJsonUnknown = yield* Effect.try({
+        try: () => JSON.parse(packageJsonRaw) as Record<string, unknown>,
+        catch: () =>
+          new InternalServerError({
+            message: 'Failed to parse package.json as JSON',
+          }),
+      });
+
+      // Update scripts in the parsed JSON (preserving other fields)
+      const existingScripts =
+        (packageJsonUnknown.scripts as Record<string, string> | undefined) ??
+        {};
+      const updatedPackageJson = {
+        ...packageJsonUnknown,
+        scripts: {
+          ...existingScripts,
+          ...payload.packageJsonScripts,
+        },
+      };
+
+      yield* fs.writeFileString(
+        packageJsonPath,
+        `${JSON.stringify(updatedPackageJson, null, 2)}\n`,
+      );
+      yield* Effect.log('Updated package.json scripts');
+    }
+
+    // Update turbo config if provided
+    if (payload.turboConfig) {
+      const turboConfPathFn = (confType: 'json' | 'jsonc') =>
+        path.join(WORKING_DIRECTORY, pkgPath, `turbo.${confType}`);
+
+      const turboConfPath = yield* Effect.gen(function* () {
+        if (yield* fs.exists(turboConfPathFn('jsonc')))
+          return turboConfPathFn('jsonc');
+        if (yield* fs.exists(turboConfPathFn('json')))
+          return turboConfPathFn('json');
+        return null;
+      });
+
+      if (turboConfPath) {
+        const turboConfigRaw = yield* fs.readFileString(turboConfPath);
+        const turboConfigUnknown = yield* Effect.try({
+          try: () => JSON5.parse(turboConfigRaw) as Record<string, unknown>,
+          catch: () =>
+            new InternalServerError({
+              message: 'Failed to parse turbo config as JSON',
+            }),
+        });
+
+        // Merge tasks from payload into existing config
+        const existingTasks =
+          (turboConfigUnknown.tasks as Record<string, unknown> | undefined) ??
+          {};
+        const updatedTurboConfig = {
+          ...turboConfigUnknown,
+          tasks: {
+            ...existingTasks,
+            ...payload.turboConfig.tasks,
+          },
+        };
+
+        yield* fs.writeFileString(
+          turboConfPath,
+          `${JSON.stringify(updatedTurboConfig, null, 2)}\n`,
+        );
+        yield* Effect.log('Updated turbo config');
+      } else {
+        yield* Effect.log('No turbo config found to update');
+      }
+    }
+
     return yield* getPackageDetails(packageName);
   });
 
@@ -240,8 +327,10 @@ const packagesHttpGroup = HttpApiBuilder.group(
           sharedEndpointErrorMapping,
         ),
       )
-      .handle('UpdatePackageDetails', ({ path }) =>
-        updatePackageDetails(path.packageName).pipe(sharedEndpointErrorMapping),
+      .handle('UpdatePackageDetails', ({ path, payload }) =>
+        updatePackageDetails(path.packageName, payload).pipe(
+          sharedEndpointErrorMapping,
+        ),
       ),
 );
 

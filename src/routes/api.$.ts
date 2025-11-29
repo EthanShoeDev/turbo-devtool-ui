@@ -25,10 +25,10 @@ const allHandler = async ({ request }: { request: Request }) => {
 
   // Forward real client disconnects to our controller
   // (This is what TanStack Start's server-functions-handler does)
-  const forwardAbort = () => {
-    ac.abort();
-  };
-  request.signal.addEventListener('abort', forwardAbort);
+  // const forwardAbort = () => {
+  //   ac.abort();
+  // };
+  // request.signal.addEventListener('abort', forwardAbort);
 
   // Build a proper Web Request from primitives
   const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
@@ -47,7 +47,7 @@ const allHandler = async ({ request }: { request: Request }) => {
     return response;
   } finally {
     // Clean up the listener
-    request.signal.removeEventListener('abort', forwardAbort);
+    // request.signal.removeEventListener('abort', forwardAbort);
   }
 };
 

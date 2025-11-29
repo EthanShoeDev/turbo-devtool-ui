@@ -1,9 +1,16 @@
 import { FetchHttpClient, HttpApiClient } from '@effect/platform';
-import { createCollection, parseLoadSubsetOptions } from '@tanstack/react-db';
+import {
+  createCollection,
+  parseLoadSubsetOptions,
+  type TransactionWithMutations,
+} from '@tanstack/react-db';
 import { Effect, ManagedRuntime } from 'effect';
 import { createEffectQueryFromManagedRuntime } from 'effect-query';
 import { getContext } from '@/integrations/tanstack-query/root-provider';
-import { ApiHttpApiContract } from '@/services/api-contract';
+import {
+  ApiHttpApiContract,
+  type PackageDetailsResponseSchema,
+} from '@/services/api-contract';
 import { effectQueryCollectionOptions } from '@/services/effect-query-collection';
 
 export class ApiClient extends Effect.Service<ApiClient>()(
@@ -47,6 +54,39 @@ const urlEncode = (str: string) => encodeURIComponent(str);
 // Create collection with effect-query integration for proper abort signal and error handling
 export const packagesCollection = createCollection(packagesCollectionOptions);
 
+export const persistPackageDetailsUpdate = (
+  transaction: TransactionWithMutations<
+    typeof PackageDetailsResponseSchema.Type,
+    'update'
+  >,
+) =>
+  Effect.gen(function* () {
+    yield* Effect.log('Persisting package detail updates');
+    const api = yield* ApiClient;
+    const responses = yield* Effect.all(
+      transaction.mutations.map((mutation) =>
+        Effect.gen(function* () {
+          return yield* api.packages.UpdatePackageDetails({
+            path: {
+              packageName: urlEncode(mutation.original.packageJson.name),
+            },
+            payload: {
+              packageJsonScripts: mutation.changes.packageJson?.scripts,
+              turboConfig: mutation.changes.turboConfig ?? undefined,
+            },
+          });
+        }),
+      ),
+    );
+
+    // Sync the server response directly to the collection (no extra request!)
+    detailsCollection.utils.writeBatch(() => {
+      for (const response of responses) {
+        detailsCollection.utils.writeUpdate(response);
+      }
+    });
+  });
+
 const { collectionOptions: detailsCollectionOptions } =
   effectQueryCollectionOptions({
     eq,
@@ -65,7 +105,7 @@ const { collectionOptions: detailsCollectionOptions } =
         });
 
         const details = yield* Effect.all(
-          packages.packages.items.map((p) =>
+          packages.map((p) =>
             api.packages.GetPackageDetails({
               path: {
                 packageName: urlEncode(p.name),
@@ -77,26 +117,7 @@ const { collectionOptions: detailsCollectionOptions } =
       }).pipe(Effect.orDie),
     select: (data) => data,
     getKey: (item) => item.packageJson.name,
-    onUpdate: ({ transaction }) =>
-      Effect.gen(function* () {
-        yield* Effect.log('Persisting package detail updates');
-        const api = yield* ApiClient;
-        yield* Effect.all(
-          transaction.mutations.map((mutation) =>
-            Effect.gen(function* () {
-              yield* api.packages.UpdatePackageDetails({
-                path: {
-                  packageName: urlEncode(mutation.original.packageJson.name),
-                },
-                payload: {
-                  packageJsonScripts: mutation.changes.packageJson?.scripts,
-                  turboConfig: mutation.changes.turboConfig ?? undefined,
-                },
-              });
-            }),
-          ),
-        );
-      }),
+    onUpdate: ({ transaction }) => persistPackageDetailsUpdate(transaction),
     queryClient,
   });
 

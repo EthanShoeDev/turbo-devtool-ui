@@ -1,11 +1,21 @@
 import {
   debounceStrategy,
   eq,
+  type PacedMutationsConfig,
+  type Transaction,
+  type TransactionWithMutations,
   useLiveQuery,
   usePacedMutations,
 } from '@tanstack/react-db';
-import { createFileRoute } from '@tanstack/react-router';
-import { createContext, useContext, useState } from 'react';
+import { ClientOnly, createFileRoute } from '@tanstack/react-router';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import {
@@ -16,9 +26,12 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import type { PackageDetailsResponseSchema } from '@/services/api-contract';
 import {
+  clientManagedRuntime,
   detailsCollection,
   packagesCollection,
+  persistPackageDetailsUpdate,
 } from '@/services/client-runtime';
 
 export const Route = createFileRoute('/')({ component: App });
@@ -26,49 +39,14 @@ export const Route = createFileRoute('/')({ component: App });
 function App() {
   return (
     <div className='flex flex-col gap-4'>
-      {/* <EffectQueryDemo />
-      <EffectQueryPlusTanStackDBDemo /> */}
-      <RootConfigSection />
-      <PackageConfigSection />
+      {/* TODO: Fix Tanstack DB SSR */}
+      <ClientOnly>
+        <RootConfigSection />
+        <PackageConfigSection />
+      </ClientOnly>
     </div>
   );
 }
-
-// function EffectQueryDemo() {
-//   const packagesQuery = useQuery(
-//     eq.queryOptions({
-//       queryKey: ['packages'],
-//       queryFn: () =>
-//         Effect.gen(function* () {
-//           const api = yield* ApiClient;
-//           return yield* api.packages.ListPackages();
-//         }),
-//     }),
-//   );
-
-//   return (
-//     <div>
-//       <h1>Packages</h1>
-//       <pre>{JSON.stringify(packagesQuery.data, null, 2)}</pre>
-//     </div>
-//   );
-// }
-
-// function EffectQueryPlusTanStackDBDemo() {
-//   // useLiveQuery returns { data, ... } - destructure to get the actual data
-// const { data: packages } = useLiveQuery((q) =>
-//   q.from({ pkg: packagesCollection }).select(({ pkg }) => ({
-//     ...pkg,
-//   })),
-// );
-
-//   return (
-//     <div>
-//       <h1>Packages (TanStack DB)</h1>
-//       <pre>{JSON.stringify(packages, null, 2)}</pre>
-//     </div>
-//   );
-// }
 
 function RootConfigSection() {
   return (
@@ -114,13 +92,17 @@ const PackageConfigSectionContext = createContext<{
 
 const useSelectedPackageDetails = () => {
   const { selectedPackageName } = useContext(PackageConfigSectionContext);
-  const { data: details } = useLiveQuery((q) =>
-    q
-      .from({ details: detailsCollection })
-      .where(({ details }) => eq(details.packageJson.name, selectedPackageName))
-      .select(({ details }) => ({
-        ...details,
-      })),
+  const { data: details } = useLiveQuery(
+    (q) =>
+      q
+        .from({ details: detailsCollection })
+        .where(({ details }) =>
+          eq(details.packageJson.name, selectedPackageName),
+        )
+        .select(({ details }) => ({
+          ...details,
+        })),
+    [selectedPackageName],
   );
   return details;
 };
@@ -173,6 +155,14 @@ function PackageSelector() {
     PackageConfigSectionContext,
   );
 
+  const [initialized, setInitialized] = useState(false);
+  useEffect(() => {
+    const firstPackageName = packages?.[0]?.name;
+    if (initialized || !firstPackageName) return;
+    setInitialized(true);
+    setSelectedPackageName(firstPackageName);
+  }, [initialized, packages, setSelectedPackageName]);
+
   return (
     <Select onValueChange={setSelectedPackageName} value={selectedPackageName}>
       <SelectTrigger>
@@ -210,34 +200,72 @@ function TipsContainer({ children }: { children: React.ReactNode }) {
   return <div className='flex-1 flex-col gap-4'>{children}</div>;
 }
 
+function assertUpdateTransaction<T extends object>(
+  transaction: TransactionWithMutations<T>,
+): asserts transaction is TransactionWithMutations<T, 'update'> {
+  const nonUpdateMutations = transaction.mutations.filter(
+    (m) => m.type !== 'update',
+  );
+  if (nonUpdateMutations.length > 0) {
+    throw new Error(
+      `Expected only update mutations, but found: ${nonUpdateMutations.map((m) => m.type).join(', ')}`,
+    );
+  }
+}
+
+export function usePacedMutationsWithPending<
+  TVariables = unknown,
+  T extends object = Record<string, unknown>,
+>(config: PacedMutationsConfig<TVariables, T>) {
+  const [pending, setPending] = useState(false);
+  const latestTxRef = useRef<Transaction<T> | null>(null);
+
+  const mutate = usePacedMutations<TVariables, T>(config);
+
+  const mutateWithPending = useCallback(
+    (variables: TVariables) => {
+      const tx = mutate(variables);
+      latestTxRef.current = tx;
+      setPending(true);
+      tx.isPersisted.promise.finally(() => {
+        if (latestTxRef.current === tx) {
+          setPending(false);
+        }
+      });
+      return tx;
+    },
+    [mutate],
+  );
+
+  return [mutateWithPending, pending] as const;
+}
+
 function PackageJsonForm() {
+  const { selectedPackageName } = useContext(PackageConfigSectionContext);
   const [details] = useSelectedPackageDetails();
-  //https://tanstack.com/db/latest/docs/guides/mutations#debounce-strategy
-  const mutate = usePacedMutations<{ scriptName: string; value: string }>({
+
+  const [mutate, pending] = usePacedMutationsWithPending<
+    { scriptName: string; value: string },
+    typeof PackageDetailsResponseSchema.Type
+  >({
     onMutate: ({ scriptName, value }) => {
-      // Apply optimistic update immediately
-      detailsCollection.update('todo-pkg-name', (draft) => {
+      detailsCollection.update(selectedPackageName, (draft) => {
         if (!draft.packageJson.scripts) return;
         draft.packageJson.scripts[scriptName] = value;
       });
     },
     mutationFn: ({ transaction }) => {
-      // // Persist the final merged state to the backend
-      // await api.forms.save(transaction.mutations);
-      console.log('TODO: persist pkg json scripts', transaction);
-      return Promise.resolve();
+      assertUpdateTransaction(transaction);
+      return clientManagedRuntime.runPromise(
+        persistPackageDetailsUpdate(transaction),
+      );
     },
-    // Wait 500ms after the last change before persisting
     strategy: debounceStrategy({ wait: 500 }),
   });
 
-  const [lastTx, setLastTx] = useState<ReturnType<typeof mutate> | null>(null);
   const handleChange = (scriptName: string, value: string) => {
-    const tx = mutate({ scriptName, value });
-    setLastTx(tx);
+    mutate({ scriptName, value });
   };
-
-  const pending = lastTx?.isPersisted.isPending();
 
   return (
     <div>

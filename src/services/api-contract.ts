@@ -94,6 +94,16 @@ export const PackageDetailsResponseSchema = Schema.Struct({
   turboConfig: Schema.Union(TurboConfSchema, Schema.Null),
 });
 
+export const UpdatePackageDetailsPayloadSchema = Schema.Struct({
+  packageJsonScripts: Schema.optional(
+    Schema.Record({
+      key: Schema.String,
+      value: Schema.String,
+    }),
+  ),
+  turboConfig: Schema.optional(Schema.partial(TurboConfSchema)),
+});
+
 const packagesGroup = HttpApiGroup.make('packages')
   .add(
     HttpApiEndpoint.get('ListPackages', '/')
@@ -117,17 +127,7 @@ const packagesGroup = HttpApiGroup.make('packages')
           packageName: Schema.String,
         }),
       )
-      .setPayload(
-        Schema.Struct({
-          packageJsonScripts: Schema.optional(
-            Schema.Record({
-              key: Schema.String,
-              value: Schema.String,
-            }),
-          ),
-          turboConfig: Schema.optional(Schema.partial(TurboConfSchema)),
-        }),
-      )
+      .setPayload(UpdatePackageDetailsPayloadSchema)
       .annotate(
         OpenApi.Summary,
         'Update the package.json scripts or turbo config',
