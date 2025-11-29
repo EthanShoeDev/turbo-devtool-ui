@@ -1,4 +1,8 @@
-import type { CollectionConfig } from '@tanstack/db';
+import type {
+  CollectionConfig,
+  UpdateMutationFnParams,
+  UtilsRecord,
+} from '@tanstack/db';
 import {
   type QueryCollectionConfig,
   type QueryCollectionUtils,
@@ -9,8 +13,13 @@ import type {
   QueryFunctionContext,
   QueryKey,
 } from '@tanstack/react-query';
-import type { Effect } from 'effect';
-import type { EffectQuery, InferQueryErrorResult } from 'effect-query';
+import type { Effect, ManagedRuntime } from 'effect';
+import type {
+  EffectQuery,
+  EffectQueryDefinedInitialDataOptionsResult,
+  EffectQueryUnusedSkipTokenOptionsResult,
+  InferQueryErrorResult,
+} from 'effect-query';
 
 /**
  * Configuration for creating an Effect-powered Query Collection.
@@ -33,6 +42,8 @@ export type EffectQueryCollectionConfig<
 > = {
   /** The effect-query instance created from createEffectQueryFromManagedRuntime */
   eq: EffectQuery<TRequirements>;
+  /** The managed runtime to execute Effects (same one used to create eq) */
+  runtime: ManagedRuntime.ManagedRuntime<TRequirements, never>;
   /** The query key used by TanStack Query to identify this query */
   queryKey: TQueryKey;
   /** Effect-returning function that fetches data from the server */
@@ -123,11 +134,29 @@ export function effectQueryCollectionOptions<
     TRequirements,
     TQueryKey,
     TKey
-  >,
-): EffectQueryCollectionResult<TItem, TError, TKey> {
+  > & {
+    onUpdate?: (
+      params: UpdateMutationFnParams<TItem, TKey, UtilsRecord>,
+    ) => Effect.Effect<void, TError, TRequirements>;
+  },
+): {
+  collectionOptions: EffectQueryCollectionResult<TItem, TError, TKey>;
+  queryOptions:
+    | EffectQueryUnusedSkipTokenOptionsResult<
+        TQueryFnData,
+        TError,
+        TQueryFnData
+      >
+    | EffectQueryDefinedInitialDataOptionsResult<
+        TQueryFnData,
+        TError,
+        TQueryFnData
+      >;
+} {
   const {
     eq,
     queryKey,
+    runtime,
     queryFn: effectQueryFn,
     select,
     getKey,
@@ -138,6 +167,7 @@ export function effectQueryCollectionOptions<
     retryDelay,
     staleTime,
     meta,
+    onUpdate,
   } = config;
 
   // Use effect-query to wrap the Effect, getting proper abort signal handling
@@ -184,12 +214,18 @@ export function effectQueryCollectionOptions<
   if (retryDelay !== undefined) collectionConfig.retryDelay = retryDelay;
   if (staleTime !== undefined) collectionConfig.staleTime = staleTime;
   if (meta !== undefined) collectionConfig.meta = meta;
+  if (onUpdate !== undefined)
+    collectionConfig.onUpdate = async (params) =>
+      runtime.runPromise(onUpdate(params));
 
   // Following effect-query's pattern: use `as unknown as` at the type boundary
   // to bridge between the generic constraints of queryCollectionOptions and our
   // more specific return type. The runtime behavior is correct; this cast is
   // purely to satisfy TypeScript's structural type checking.
-  return queryCollectionOptions(
-    collectionConfig,
-  ) as unknown as EffectQueryCollectionResult<TItem, TError, TKey>;
+  return {
+    collectionOptions: queryCollectionOptions(
+      collectionConfig,
+    ) as unknown as EffectQueryCollectionResult<TItem, TError, TKey>,
+    queryOptions: wrappedOptions,
+  };
 }

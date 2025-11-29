@@ -2,6 +2,7 @@ import {
   Command,
   FileSystem,
   HttpApiBuilder,
+  HttpApiError,
   HttpApiScalar,
   HttpApiSwagger,
   HttpServerResponse,
@@ -54,30 +55,11 @@ const lsPackages = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
-  const rawTurboLsOutput = yield* Command.make(
-    'turbo',
-    'ls',
-    '--output',
-    'json',
-  ).pipe(
-    Command.workingDirectory(WORKING_DIRECTORY),
-    Command.runInShell(true),
-    Command.string,
-  );
-  const turboLsOutputJson = yield* Effect.try({
-    try: () => JSON.parse(rawTurboLsOutput),
-    catch: () =>
-      new InternalServerError({
-        message: 'Failed to parse turbo ls output as JSON',
-      }),
-  });
-
-  const turboLsOutput = yield* Schema.decodeUnknown(TurboLsOutputJsonSchema)(
-    turboLsOutputJson,
-  );
+  const turboLsOutput = yield* turboLsCommand();
 
   const resp: typeof ListPackagesResponseSchema.Type = {
     packageManager: turboLsOutput.packageManager,
+    path: WORKING_DIRECTORY,
     packages: {
       count: turboLsOutput.packages.count,
       items: yield* Effect.all(
@@ -109,37 +91,140 @@ const lsPackages = Effect.gen(function* () {
   return resp;
 });
 
-const getPackageDetails = Effect.gen(function* () {
-  yield* Effect.log('Getting package details');
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const packageJsonPath = path.join(WORKING_DIRECTORY, 'package.json');
-  const turboConfigPath = path.join(WORKING_DIRECTORY, 'turbo.json');
-  const packageJsonRaw = yield* fs.readFileString(packageJsonPath);
-  const turboConfigRaw = yield* fs.readFileString(turboConfigPath);
-  const packageJsonUnknown = yield* Effect.try({
-    try: () => JSON.parse(packageJsonRaw),
-    catch: () =>
-      new InternalServerError({
-        message: 'Failed to parse package.json as JSON',
-      }),
+const turboLsCommand = () =>
+  Effect.gen(function* () {
+    const rawTurboLsOutput = yield* Command.make(
+      'turbo',
+      'ls',
+      '--output',
+      'json',
+    ).pipe(
+      Command.workingDirectory(WORKING_DIRECTORY),
+      Command.runInShell(true),
+      Command.string,
+    );
+    const turboLsOutputJson = yield* Effect.try({
+      try: () => JSON.parse(rawTurboLsOutput),
+      catch: () =>
+        new InternalServerError({
+          message: 'Failed to parse turbo ls output as JSON',
+        }),
+    });
+
+    const turboLsOutput = yield* Schema.decodeUnknown(TurboLsOutputJsonSchema)(
+      turboLsOutputJson,
+    );
+    return turboLsOutput;
   });
-  const turboConfigUnknown = yield* Effect.try({
-    try: () => JSON5.parse(turboConfigRaw),
-    catch: () =>
-      new InternalServerError({
-        message: 'Failed to parse turbo.json as JSON',
-      }),
+
+const resolvePathFromPackageName = (packageName: string) =>
+  Effect.gen(function* () {
+    const turboLsOutput = yield* turboLsCommand();
+    const pkg = turboLsOutput.packages.items.find(
+      (item) => item.name === packageName,
+    );
+    if (!pkg) {
+      throw new HttpApiError.NotFound();
+    }
+    return pkg.path;
   });
-  const packageJson =
-    yield* Schema.decodeUnknown(PackageJsonSchema)(packageJsonUnknown);
-  const turboConfig =
-    yield* Schema.decodeUnknown(TurboConfSchema)(turboConfigUnknown);
-  return PackageDetailsResponseSchema.make({
-    packageJson,
-    turboConfig,
+
+const getPackageDetails = (packageName: string) =>
+  Effect.gen(function* () {
+    const pkgPath = yield* resolvePathFromPackageName(packageName);
+    yield* Effect.log(`Getting package details for ${pkgPath}`);
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    const turboConfPathFn = (confType: 'json' | 'jsonc') =>
+      path.join(WORKING_DIRECTORY, pkgPath, `turbo.${confType}`);
+
+    const turboConfPath = yield* Effect.gen(function* () {
+      if (yield* fs.exists(turboConfPathFn('jsonc')))
+        return turboConfPathFn('jsonc');
+      if (yield* fs.exists(turboConfPathFn('json')))
+        return turboConfPathFn('json');
+      return null;
+    });
+    const turboConfig = yield* Effect.gen(function* () {
+      if (!turboConfPath) return null;
+
+      const turboConfigRaw = yield* fs.readFileString(turboConfPath);
+      const turboConfigUnknown = yield* Effect.try({
+        try: () => JSON5.parse(turboConfigRaw),
+        catch: () =>
+          new InternalServerError({
+            message: 'Failed to parse turbo.json as JSON',
+          }),
+      });
+
+      return yield* Schema.decodeUnknown(TurboConfSchema)(turboConfigUnknown);
+    });
+
+    const packageJsonPath = path.join(
+      WORKING_DIRECTORY,
+      pkgPath,
+      'package.json',
+    );
+    const packageJsonRaw = yield* fs.readFileString(packageJsonPath);
+    const packageJsonUnknown = yield* Effect.try({
+      try: () => JSON.parse(packageJsonRaw),
+      catch: () =>
+        new InternalServerError({
+          message: 'Failed to parse package.json as JSON',
+        }),
+    });
+
+    const packageJson =
+      yield* Schema.decodeUnknown(PackageJsonSchema)(packageJsonUnknown);
+    return PackageDetailsResponseSchema.make({
+      packageJson,
+      turboConfig,
+    });
   });
-});
+
+const ensureTurboConfigUsesJsonc = (packageName: string) =>
+  Effect.gen(function* () {
+    const pkgPath = yield* resolvePathFromPackageName(packageName);
+    yield* Effect.log(`Ensuring turbo config uses jsonc for ${pkgPath}`);
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const turboJsoncConfigPath = path.join(
+      WORKING_DIRECTORY,
+      pkgPath,
+      'turbo.jsonc',
+    );
+    if (yield* fs.exists(turboJsoncConfigPath)) {
+      yield* Effect.log('Turbo config already uses jsonc');
+      return;
+    }
+    const turboJsonConfigPath = path.join(
+      WORKING_DIRECTORY,
+      pkgPath,
+      'turbo.json',
+    );
+    if (yield* fs.exists(turboJsonConfigPath)) {
+      yield* Effect.log('Turbo config found, renaming to .jsonc');
+      yield* fs.rename(turboJsonConfigPath, turboJsoncConfigPath);
+      return;
+    }
+    yield* Effect.log('No turbo config found, creating new one');
+    const turboConfig = {
+      tasks: {},
+    };
+    yield* fs.writeFileString(
+      turboJsoncConfigPath,
+      JSON.stringify(turboConfig, null, 2),
+    );
+    return;
+  });
+
+const updatePackageDetails = (packageName: string) =>
+  Effect.gen(function* () {
+    const pkgPath = yield* resolvePathFromPackageName(packageName);
+    yield* Effect.log(`Updating package details for ${pkgPath}`); // TODO: update package details
+    return yield* getPackageDetails(packageName);
+  });
 
 const packagesHttpGroup = HttpApiBuilder.group(
   ApiHttpApiContract,
@@ -147,8 +232,16 @@ const packagesHttpGroup = HttpApiBuilder.group(
   (handlers) =>
     handlers
       .handle('ListPackages', () => lsPackages.pipe(sharedEndpointErrorMapping))
-      .handle('GetPackageDetails', () =>
-        getPackageDetails.pipe(sharedEndpointErrorMapping),
+      .handle('GetPackageDetails', ({ path }) =>
+        getPackageDetails(path.packageName).pipe(sharedEndpointErrorMapping),
+      )
+      .handle('EnsureTurboConfigUsesJsonc', ({ path }) =>
+        ensureTurboConfigUsesJsonc(path.packageName).pipe(
+          sharedEndpointErrorMapping,
+        ),
+      )
+      .handle('UpdatePackageDetails', ({ path }) =>
+        updatePackageDetails(path.packageName).pipe(sharedEndpointErrorMapping),
       ),
 );
 

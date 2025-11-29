@@ -16,8 +16,8 @@ export class ApiClient extends Effect.Service<ApiClient>()(
   },
 ) {}
 
-const managedRuntime = ManagedRuntime.make(ApiClient.Default);
-export const eq = createEffectQueryFromManagedRuntime(managedRuntime);
+export const clientManagedRuntime = ManagedRuntime.make(ApiClient.Default);
+export const eq = createEffectQueryFromManagedRuntime(clientManagedRuntime);
 
 const { queryClient } = getContext();
 
@@ -28,27 +28,29 @@ const listPackagesEffect = Effect.gen(function* () {
   return yield* api.packages.ListPackages();
 });
 
-const listPackagesQuery = eq.queryOptions({
+const {
+  collectionOptions: packagesCollectionOptions,
+  queryOptions: packagesQueryOptions,
+} = effectQueryCollectionOptions({
+  eq,
+  runtime: clientManagedRuntime,
   queryKey: packagesQueryKey,
   queryFn: () => listPackagesEffect,
+  select: (data) => [...data.packages.items],
+  getKey: (item) => item.name,
+  queryClient,
 });
+
+const urlEncode = (str: string) => encodeURIComponent(str);
 
 // https://tanstack.com/db/latest/docs/collections/query-collection
 // Create collection with effect-query integration for proper abort signal and error handling
-export const packagesCollection = createCollection(
-  effectQueryCollectionOptions({
-    eq,
-    queryKey: listPackagesQuery.queryKey,
-    queryFn: () => listPackagesEffect,
-    select: (data) => [...data.packages.items],
-    getKey: (item) => item.name,
-    queryClient,
-  }),
-);
+export const packagesCollection = createCollection(packagesCollectionOptions);
 
-export const detailsCollection = createCollection(
+const { collectionOptions: detailsCollectionOptions } =
   effectQueryCollectionOptions({
     eq,
+    runtime: clientManagedRuntime,
     queryKey: ['details'] as const,
     queryFn: (ctx) =>
       Effect.gen(function* () {
@@ -58,7 +60,7 @@ export const detailsCollection = createCollection(
         yield* Effect.log('detailsCollection parseLoadSubsetOptions', options);
 
         const packages = yield* Effect.tryPromise({
-          try: () => queryClient.ensureQueryData(listPackagesQuery),
+          try: () => queryClient.ensureQueryData(packagesQueryOptions),
           catch: () => Effect.die('Failed to ensure query data'),
         });
 
@@ -66,7 +68,7 @@ export const detailsCollection = createCollection(
           packages.packages.items.map((p) =>
             api.packages.GetPackageDetails({
               path: {
-                packageName: p.name,
+                packageName: urlEncode(p.name),
               },
             }),
           ),
@@ -75,6 +77,27 @@ export const detailsCollection = createCollection(
       }).pipe(Effect.orDie),
     select: (data) => data,
     getKey: (item) => item.packageJson.name,
+    onUpdate: ({ transaction }) =>
+      Effect.gen(function* () {
+        yield* Effect.log('Persisting package detail updates');
+        const api = yield* ApiClient;
+        yield* Effect.all(
+          transaction.mutations.map((mutation) =>
+            Effect.gen(function* () {
+              yield* api.packages.UpdatePackageDetails({
+                path: {
+                  packageName: urlEncode(mutation.original.packageJson.name),
+                },
+                payload: {
+                  packageJsonScripts: mutation.changes.packageJson?.scripts,
+                  turboConfig: mutation.changes.turboConfig ?? undefined,
+                },
+              });
+            }),
+          ),
+        );
+      }),
     queryClient,
-  }),
-);
+  });
+
+export const detailsCollection = createCollection(detailsCollectionOptions);

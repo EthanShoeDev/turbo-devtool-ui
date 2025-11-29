@@ -37,6 +37,7 @@ export const ListPackagesResponseSchema = Schema.Struct({
       }),
     ),
   }),
+  path: Schema.String,
 });
 
 export const PackageJsonSchema = Schema.Struct({
@@ -65,10 +66,12 @@ export const PackageJsonSchema = Schema.Struct({
       node: Schema.String,
     }),
   ),
-  scripts: Schema.Record({
-    key: Schema.String,
-    value: Schema.String,
-  }),
+  scripts: Schema.optional(
+    Schema.Record({
+      key: Schema.String,
+      value: Schema.String,
+    }),
+  ),
 }).pipe(Schema.annotations({ parseOptions: { onExcessProperty: 'preserve' } }));
 
 export const TurboConfSchema = Schema.Struct({
@@ -88,13 +91,13 @@ export const TurboConfSchema = Schema.Struct({
 
 export const PackageDetailsResponseSchema = Schema.Struct({
   packageJson: PackageJsonSchema,
-  turboConfig: Schema.optional(TurboConfSchema),
+  turboConfig: Schema.Union(TurboConfSchema, Schema.Null),
 });
 
 const packagesGroup = HttpApiGroup.make('packages')
   .add(
     HttpApiEndpoint.get('ListPackages', '/')
-      .annotate(OpenApi.Summary, 'List the packages in the workspace')
+      .annotate(OpenApi.Summary, 'List packages in the workspace')
       .addSuccess(ListPackagesResponseSchema),
   )
   .add(
@@ -104,8 +107,46 @@ const packagesGroup = HttpApiGroup.make('packages')
           packageName: Schema.String,
         }),
       )
-      .annotate(OpenApi.Summary, 'Get the details of a package')
+      .annotate(OpenApi.Summary, 'Get package.json and turbo config details')
       .addSuccess(PackageDetailsResponseSchema),
+  )
+  .add(
+    HttpApiEndpoint.patch('UpdatePackageDetails', '/:packageName')
+      .setPath(
+        Schema.Struct({
+          packageName: Schema.String,
+        }),
+      )
+      .setPayload(
+        Schema.Struct({
+          packageJsonScripts: Schema.optional(
+            Schema.Record({
+              key: Schema.String,
+              value: Schema.String,
+            }),
+          ),
+          turboConfig: Schema.optional(Schema.partial(TurboConfSchema)),
+        }),
+      )
+      .annotate(
+        OpenApi.Summary,
+        'Update the package.json scripts or turbo config',
+      )
+      .addSuccess(PackageDetailsResponseSchema),
+  )
+  .add(
+    HttpApiEndpoint.post('EnsureTurboConfigUsesJsonc', '/:packageName')
+      .setPath(
+        Schema.Struct({
+          packageName: Schema.String,
+        }),
+      )
+      .annotate(OpenApi.Summary, 'Ensure the turbo config uses jsonc')
+      .annotate(
+        OpenApi.Description,
+        'If the provided package has no turbo config, or is using .json, this will convert it to .jsonc',
+      )
+      .addSuccess(Schema.Void),
   )
   .prefix('/packages');
 

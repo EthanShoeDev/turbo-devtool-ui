@@ -1,10 +1,25 @@
-import { debounceStrategy, usePacedMutations } from '@tanstack/react-db';
+import {
+  debounceStrategy,
+  eq,
+  useLiveQuery,
+  usePacedMutations,
+} from '@tanstack/react-db';
 import { createFileRoute } from '@tanstack/react-router';
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { detailsCollection } from '@/services/client-runtime';
+import {
+  detailsCollection,
+  packagesCollection,
+} from '@/services/client-runtime';
 
 export const Route = createFileRoute('/')({ component: App });
 
@@ -41,11 +56,11 @@ function App() {
 
 // function EffectQueryPlusTanStackDBDemo() {
 //   // useLiveQuery returns { data, ... } - destructure to get the actual data
-//   const { data: packages } = useLiveQuery((q) =>
-//     q.from({ pkg: packagesCollection }).select(({ pkg }) => ({
-//       ...pkg,
-//     })),
-//   );
+// const { data: packages } = useLiveQuery((q) =>
+//   q.from({ pkg: packagesCollection }).select(({ pkg }) => ({
+//     ...pkg,
+//   })),
+// );
 
 //   return (
 //     <div>
@@ -87,12 +102,40 @@ function RootConfigTips() {
   );
 }
 
+const PackageConfigSectionContext = createContext<{
+  selectedPackageName: string;
+  setSelectedPackageName: (packageName: string) => void;
+}>({
+  selectedPackageName: '',
+  setSelectedPackageName: (packageName: string) => {
+    console.log('setSelectedPackageName', packageName);
+  },
+});
+
+const useSelectedPackageDetails = () => {
+  const { selectedPackageName } = useContext(PackageConfigSectionContext);
+  const { data: details } = useLiveQuery((q) =>
+    q
+      .from({ details: detailsCollection })
+      .where(({ details }) => eq(details.packageJson.name, selectedPackageName))
+      .select(({ details }) => ({
+        ...details,
+      })),
+  );
+  return details;
+};
+
 function PackageConfigSection() {
+  const [selectedPackageName, setSelectedPackageName] = useState<string>('');
   return (
-    <PageSection>
-      <PackageConfigTips />
-      <ConfigFormUi />
-    </PageSection>
+    <PackageConfigSectionContext.Provider
+      value={{ selectedPackageName, setSelectedPackageName }}
+    >
+      <PageSection>
+        <PackageConfigTips />
+        <ConfigFormUi />
+      </PageSection>
+    </PackageConfigSectionContext.Provider>
   );
 }
 
@@ -102,6 +145,7 @@ function PackageConfigTips() {
       <Card>
         <CardHeader>Package Config Tips</CardHeader>
         <CardContent>
+          <PackageSelector />
           The package config does not need to define a turbo config at all. If
           it does, it should:
           <ul>
@@ -115,6 +159,33 @@ function PackageConfigTips() {
         </CardContent>
       </Card>
     </TipsContainer>
+  );
+}
+
+function PackageSelector() {
+  const { data: packages } = useLiveQuery((q) =>
+    q.from({ pkg: packagesCollection }).select(({ pkg }) => ({
+      ...pkg,
+    })),
+  );
+
+  const { selectedPackageName, setSelectedPackageName } = useContext(
+    PackageConfigSectionContext,
+  );
+
+  return (
+    <Select onValueChange={setSelectedPackageName} value={selectedPackageName}>
+      <SelectTrigger>
+        <SelectValue placeholder='Select a package' />
+      </SelectTrigger>
+      <SelectContent>
+        {packages?.map((pkg) => (
+          <SelectItem key={pkg.name} value={pkg.name}>
+            {pkg.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -140,12 +211,13 @@ function TipsContainer({ children }: { children: React.ReactNode }) {
 }
 
 function PackageJsonForm() {
+  const [details] = useSelectedPackageDetails();
   //https://tanstack.com/db/latest/docs/guides/mutations#debounce-strategy
-
   const mutate = usePacedMutations<{ scriptName: string; value: string }>({
     onMutate: ({ scriptName, value }) => {
       // Apply optimistic update immediately
       detailsCollection.update('todo-pkg-name', (draft) => {
+        if (!draft.packageJson.scripts) return;
         draft.packageJson.scripts[scriptName] = value;
       });
     },
@@ -165,38 +237,30 @@ function PackageJsonForm() {
     setLastTx(tx);
   };
 
-  const dummyData = {
-    dev: 'bun run dev',
-    build: 'bun run build',
-    start: 'bun run start',
-    test: 'bun run test',
-    lint: 'bun run lint',
-    format: 'bun run format',
-    commit: 'bun run commit',
-    push: 'bun run push',
-    pull: 'bun run pull',
-  };
-
   const pending = lastTx?.isPersisted.isPending();
 
   return (
     <div>
       {pending && <div>Saving...</div>}
-      {Object.entries(dummyData).map(([scriptName, value]) => (
-        <div key={scriptName}>
-          <Input
-            onChange={(e) => handleChange(scriptName, e.target.value)}
-            type='text'
-            value={scriptName}
-          />
-          <span>:</span>
-          <Input
-            onChange={(e) => handleChange(scriptName, e.target.value)}
-            type='text'
-            value={value}
-          />
-        </div>
-      ))}
+      <div className='flex flex-col gap-2'>
+        {Object.entries(details?.packageJson.scripts ?? {}).map(
+          ([scriptName, value]) => (
+            <div className='flex gap-2' key={scriptName}>
+              <Input
+                onChange={(e) => handleChange(scriptName, e.target.value)}
+                type='text'
+                value={scriptName}
+              />
+              <span>:</span>
+              <Input
+                onChange={(e) => handleChange(scriptName, e.target.value)}
+                type='text'
+                value={value}
+              />
+            </div>
+          ),
+        )}
+      </div>
     </div>
   );
 }
