@@ -1,0 +1,6 @@
+[install]
+# If I use isolated I get some "The inferred type of X cannot be named without a reference to"
+# errors (TS2742). Related Bun issue (isolated linker causing non-portable type names in monorepos):
+# https://github.com/oven-sh/bun/issues/23895#issuecomment-3491143616
+# Docs on isolated vs hoisted installs: https://bun.com/docs/pm/isolated-installs
+linker = "hoisted" 

@@ -39,11 +39,69 @@ export const ListPackagesResponseSchema = Schema.Struct({
   }),
 });
 
-const packagesGroup = HttpApiGroup.make('packages').add(
-  HttpApiEndpoint.get('ListPackages', '/')
-    .annotate(OpenApi.Summary, 'List the packages in the workspace')
-    .addSuccess(ListPackagesResponseSchema),
-);
+export const PackageJsonSchema = Schema.Struct({
+  name: Schema.String,
+  version: Schema.optional(Schema.String),
+  dependencies: Schema.optional(
+    Schema.Record({
+      key: Schema.String,
+      value: Schema.String,
+    }),
+  ),
+  devDependencies: Schema.optional(
+    Schema.Record({
+      key: Schema.String,
+      value: Schema.String,
+    }),
+  ),
+  peerDependencies: Schema.optional(
+    Schema.Record({
+      key: Schema.String,
+      value: Schema.String,
+    }),
+  ),
+  engines: Schema.optional(
+    Schema.Struct({
+      node: Schema.String,
+    }),
+  ),
+  scripts: Schema.Record({
+    key: Schema.String,
+    value: Schema.String,
+  }),
+}).pipe(Schema.annotations({ parseOptions: { onExcessProperty: 'preserve' } }));
+
+export const TurboConfSchema = Schema.Struct({
+  tasks: Schema.Record({
+    key: Schema.String,
+    value: Schema.Struct({
+      with: Schema.optional(Schema.Array(Schema.String)),
+      dependsOn: Schema.optional(Schema.Array(Schema.String)),
+      inputs: Schema.optional(Schema.Array(Schema.String)),
+      outputs: Schema.optional(Schema.Array(Schema.String)),
+      cache: Schema.optional(Schema.Boolean),
+      persistent: Schema.optional(Schema.Boolean),
+      env: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  }),
+});
+
+export const PackageDetailsResponseSchema = Schema.Struct({
+  packageJson: PackageJsonSchema,
+  turboConfig: Schema.optional(TurboConfSchema),
+});
+
+const packagesGroup = HttpApiGroup.make('packages')
+  .add(
+    HttpApiEndpoint.get('ListPackages', '/')
+      .annotate(OpenApi.Summary, 'List the packages in the workspace')
+      .addSuccess(ListPackagesResponseSchema),
+  )
+  .add(
+    HttpApiEndpoint.get('GetPackageDetails', '/:packageName')
+      .annotate(OpenApi.Summary, 'Get the details of a package')
+      .addSuccess(PackageDetailsResponseSchema),
+  ).prefix('/packages');
 
 export class InternalServerError extends Schema.TaggedError<InternalServerError>()(
   'InternalServerError',

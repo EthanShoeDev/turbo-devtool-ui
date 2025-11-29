@@ -16,6 +16,7 @@
     "update:all:3": "nlx syncpack update"
   },
   "dependencies": {
+    "@effect/platform-bun": "^0.85.0",
     "@tailwindcss/vite": "^4.1.17",
     "@tanstack/query-db-collection": "^1.0.5",
     "@tanstack/react-db": "^0.1.51",

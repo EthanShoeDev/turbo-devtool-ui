@@ -22,20 +22,25 @@ export const serverMessagesCollection = createCollection(
 );
 
 let id = 0;
+const nextId = () => {
+  const currentId = id;
+  id += 1;
+  return currentId;
+};
 serverMessagesCollection.insert({
-  id: id++,
+  id: nextId(),
   user: 'Alice',
   text: 'Hello, how are you?',
 });
 serverMessagesCollection.insert({
-  id: id++,
+  id: nextId(),
   user: 'Bob',
   text: "I'm fine, thank you!",
 });
 
 const sendMessage = (message: { user: string; text: string }) => {
   serverMessagesCollection.insert({
-    id: id++,
+    id: nextId(),
     user: message.user,
     text: message.text,
   });

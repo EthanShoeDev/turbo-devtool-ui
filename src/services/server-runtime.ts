@@ -1,12 +1,12 @@
 import { FetchHttpClient } from '@effect/platform';
-import { NodeContext } from '@effect/platform-node';
+import { BunContext } from '@effect/platform-bun';
 import { Effect, Layer, Logger, LogLevel, ManagedRuntime } from 'effect';
 import { globalValue } from 'effect/GlobalValue';
 
 // https://github.com/mcrovero/effect-nextjs/tree/main?tab=readme-ov-file#stateful-layers
 export const StatefulServerLayer = Layer.mergeAll(
   FetchHttpClient.layer,
-  NodeContext.layer,
+  BunContext.layer,
   Logger.minimumLogLevel(LogLevel.Debug),
 );
 

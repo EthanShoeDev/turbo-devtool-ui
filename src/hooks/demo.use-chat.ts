@@ -1,11 +1,10 @@
-import type { Collection } from '@tanstack/db';
 import { useLiveQuery } from '@tanstack/react-db';
 import { useEffect, useRef } from 'react';
 import { type Message, messagesCollection } from '@/db-collections';
 
 function useStreamConnection(
   url: string,
-  collection: Collection<any, any, any>,
+  collection: typeof messagesCollection,
 ) {
   const loadedRef = useRef(false);
 
@@ -33,7 +32,7 @@ function useStreamConnection(
       }
     };
     fetchData();
-  }, [collection.insert, url]);
+  }, [collection, url]);
 }
 
 export function useChat() {

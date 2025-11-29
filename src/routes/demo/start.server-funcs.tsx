@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { createFileRoute, useRouter } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 
 /*
 const loggingMiddleware = createMiddleware().server(
@@ -52,15 +52,15 @@ export const Route = createFileRoute('/demo/start/server-funcs')({
 
 function Home() {
   const router = useRouter();
-  let todos = Route.useLoaderData();
+  const todos = Route.useLoaderData();
 
   const [todo, setTodo] = useState('');
 
-  const submitTodo = useCallback(async () => {
-    todos = await addTodo({ data: todo });
+  const submitTodo = async () => {
+    await addTodo({ data: todo });
     setTodo('');
     router.invalidate();
-  }, [addTodo, todo]);
+  };
 
   return (
     <div
@@ -99,6 +99,7 @@ function Home() {
             className='rounded-lg bg-blue-500 px-4 py-3 font-bold text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:bg-blue-500/50'
             disabled={todo.trim().length === 0}
             onClick={submitTodo}
+            type='button'
           >
             Add todo
           </button>

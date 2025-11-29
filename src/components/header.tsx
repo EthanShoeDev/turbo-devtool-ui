@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import type {} from '@/routeTree.gen';
 
 export default function Header() {
   const [isOpen, setIsOpen] = useState(false);
@@ -25,6 +26,7 @@ export default function Header() {
           aria-label='Open menu'
           className='rounded-lg p-2 transition-colors hover:bg-gray-700'
           onClick={() => setIsOpen(true)}
+          type='button'
         >
           <Menu size={24} />
         </button>
@@ -33,7 +35,9 @@ export default function Header() {
             <img
               alt='TanStack Logo'
               className='h-10'
+              height='660'
               src='/tanstack-word-logo-white.svg'
+              width='3178'
             />
           </Link>
         </h1>
@@ -50,6 +54,7 @@ export default function Header() {
             aria-label='Close menu'
             className='rounded-lg p-2 transition-colors hover:bg-gray-800'
             onClick={() => setIsOpen(false)}
+            type='button'
           >
             <X size={24} />
           </button>
@@ -118,6 +123,7 @@ export default function Header() {
                   StartSSRDemo: !prev.StartSSRDemo,
                 }))
               }
+              type='button'
             >
               {groupedExpanded.StartSSRDemo ? (
                 <ChevronDown size={20} />
