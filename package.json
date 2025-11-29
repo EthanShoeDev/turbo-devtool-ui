@@ -8,9 +8,9 @@
     "build": "vite build",
     "serve": "vite preview",
     "test": "vitest run",
-    "format": "biome format",
-    "lint": "biome check --write",
-    "lint:unsafe": "biome check --write --unsafe",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check --write && tsc --noEmit",
+    "lint:unsafe": "biome check --write --unsafe && tsc --noEmit",
     "update:all": "nlx taze major -r -I",
     "update:all:2": "nlx npm-check-updates --interactive --format group",
     "update:all:3": "nlx syncpack update"

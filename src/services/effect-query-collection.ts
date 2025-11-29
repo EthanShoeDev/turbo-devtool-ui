@@ -1,11 +1,16 @@
-import { queryCollectionOptions } from '@tanstack/query-db-collection';
+import type { CollectionConfig } from '@tanstack/db';
+import {
+  type QueryCollectionConfig,
+  type QueryCollectionUtils,
+  queryCollectionOptions,
+} from '@tanstack/query-db-collection';
 import type {
   QueryClient,
   QueryFunctionContext,
   QueryKey,
 } from '@tanstack/react-query';
 import type { Effect } from 'effect';
-import type { EffectQuery } from 'effect-query';
+import type { EffectQuery, InferQueryErrorResult } from 'effect-query';
 
 /**
  * Configuration for creating an Effect-powered Query Collection.
@@ -55,6 +60,29 @@ export type EffectQueryCollectionConfig<
 };
 
 /**
+ * The return type of effectQueryCollectionOptions.
+ * Provides a CollectionConfig with proper typing for Effect errors.
+ */
+export type EffectQueryCollectionResult<
+  TItem extends object,
+  TError extends { _tag: string },
+  TKey extends string | number,
+> = CollectionConfig<
+  TItem,
+  TKey,
+  never,
+  QueryCollectionUtils<TItem, TKey, TItem, InferQueryErrorResult<TError>>
+> & {
+  schema?: never;
+  utils: QueryCollectionUtils<
+    TItem,
+    TKey,
+    TItem,
+    InferQueryErrorResult<TError>
+  >;
+};
+
+/**
  * Creates collection options that integrate effect-query with TanStack DB collections.
  *
  * This helper:
@@ -96,7 +124,7 @@ export function effectQueryCollectionOptions<
     TQueryKey,
     TKey
   >,
-) {
+): EffectQueryCollectionResult<TItem, TError, TKey> {
   const {
     eq,
     queryKey,
@@ -113,21 +141,42 @@ export function effectQueryCollectionOptions<
   } = config;
 
   // Use effect-query to wrap the Effect, getting proper abort signal handling
-  // and error wrapping (EffectQueryFailure | EffectQueryDefect)
+  // and error wrapping (EffectQueryFailure | EffectQueryDefect).
+  // We widen the queryKey type here to satisfy effect-query's generic constraints.
   const wrappedOptions = eq.queryOptions({
-    queryKey,
-    queryFn: effectQueryFn,
+    queryKey: queryKey as QueryKey,
+    queryFn: effectQueryFn as (
+      context: QueryFunctionContext<QueryKey>,
+    ) => Effect.Effect<TQueryFnData, TError, TRequirements>,
   });
 
-  // Build config object conditionally to avoid exactOptionalPropertyTypes issues
-  const collectionConfig: Parameters<typeof queryCollectionOptions>[0] = {
+  // Compose the wrapped queryFn with the select function.
+  // This produces a queryFn that returns Promise<TItem[]> directly,
+  // which matches what queryCollectionOptions expects.
+  const composedQueryFn = async (
+    context: QueryFunctionContext<QueryKey>,
+  ): Promise<Array<TItem>> => {
+    // wrappedOptions.queryFn can return T | Promise<T>, but effect-query
+    // always returns Promise in practice for async Effect execution
+    const rawData = (await wrappedOptions.queryFn(context)) as TQueryFnData;
+    return select(rawData);
+  };
+
+  // Build the collection config object
+  const collectionConfig: QueryCollectionConfig<
+    TItem,
+    typeof composedQueryFn,
+    InferQueryErrorResult<TError>,
+    QueryKey,
+    TKey
+  > = {
     queryKey,
-    queryFn: wrappedOptions.queryFn,
-    select,
+    queryFn: composedQueryFn,
     getKey,
     queryClient,
   };
 
+  // Add optional properties only if defined
   if (enabled !== undefined) collectionConfig.enabled = enabled;
   if (refetchInterval !== undefined)
     collectionConfig.refetchInterval = refetchInterval;
@@ -136,6 +185,11 @@ export function effectQueryCollectionOptions<
   if (staleTime !== undefined) collectionConfig.staleTime = staleTime;
   if (meta !== undefined) collectionConfig.meta = meta;
 
-  // Create the collection config with the wrapped queryFn
-  return queryCollectionOptions(collectionConfig);
+  // Following effect-query's pattern: use `as unknown as` at the type boundary
+  // to bridge between the generic constraints of queryCollectionOptions and our
+  // more specific return type. The runtime behavior is correct; this cast is
+  // purely to satisfy TypeScript's structural type checking.
+  return queryCollectionOptions(
+    collectionConfig,
+  ) as unknown as EffectQueryCollectionResult<TItem, TError, TKey>;
 }

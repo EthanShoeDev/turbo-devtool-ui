@@ -101,7 +101,8 @@ const packagesGroup = HttpApiGroup.make('packages')
     HttpApiEndpoint.get('GetPackageDetails', '/:packageName')
       .annotate(OpenApi.Summary, 'Get the details of a package')
       .addSuccess(PackageDetailsResponseSchema),
-  ).prefix('/packages');
+  )
+  .prefix('/packages');
 
 export class InternalServerError extends Schema.TaggedError<InternalServerError>()(
   'InternalServerError',

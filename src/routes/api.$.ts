@@ -1,13 +1,10 @@
-import { HttpApiBuilder, HttpMiddleware, HttpServer } from '@effect/platform';
+import { HttpApiBuilder, HttpMiddleware } from '@effect/platform';
 import { createFileRoute } from '@tanstack/react-router';
 import { Layer } from 'effect';
 import { ApiImplLive } from '@/services/api-live';
 import { ServerEnvLayer, serverRuntime } from '@/services/server-runtime';
 
-const ApiLayer = ApiImplLive.pipe(
-  Layer.provide(ServerEnvLayer),
-  Layer.merge(HttpServer.layerContext),
-);
+const ApiLayer = ApiImplLive.pipe(Layer.provideMerge(ServerEnvLayer));
 
 const { dispose, handler } = HttpApiBuilder.toWebHandler(ApiLayer, {
   middleware: HttpMiddleware.logger,

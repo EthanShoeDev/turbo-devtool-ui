@@ -83,6 +83,7 @@ const lsPackages = Effect.gen(function* () {
         turboLsOutput.packages.items.map((item) =>
           Effect.gen(function* () {
             const dirPath = path.join(WORKING_DIRECTORY, item.path);
+            yield* Effect.log(`Reading directory: ${dirPath}`);
             const files = yield* fs.readDirectory(dirPath);
 
             const configFile = files.find(
@@ -130,15 +131,9 @@ const packagesHttpGroup = HttpApiBuilder.group(
   'packages',
   (handlers) =>
     handlers
-      .handle('ListPackages', () =>
-        lsPackages.pipe(
-          sharedEndpointErrorMapping,
-        ),
-      )
+      .handle('ListPackages', () => lsPackages.pipe(sharedEndpointErrorMapping))
       .handle('GetPackageDetails', () =>
-        getPackageDetails.pipe(
-          sharedEndpointErrorMapping,
-        ),
+        getPackageDetails.pipe(sharedEndpointErrorMapping),
       ),
 );
 
