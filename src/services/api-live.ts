@@ -10,6 +10,7 @@ import {
 import type { BadArgument, SystemError } from '@effect/platform/Error';
 import { Effect, Layer, Schema } from 'effect';
 import type { ParseError } from 'effect/ParseResult';
+import JSON5 from 'json5';
 import {
   ApiHttpApiContract,
   InternalServerError,
@@ -116,10 +117,24 @@ const getPackageDetails = Effect.gen(function* () {
   const turboConfigPath = path.join(WORKING_DIRECTORY, 'turbo.json');
   const packageJsonRaw = yield* fs.readFileString(packageJsonPath);
   const turboConfigRaw = yield* fs.readFileString(turboConfigPath);
+  const packageJsonUnknown = yield* Effect.try({
+    try: () => JSON.parse(packageJsonRaw),
+    catch: () =>
+      new InternalServerError({
+        message: 'Failed to parse package.json as JSON',
+      }),
+  });
+  const turboConfigUnknown = yield* Effect.try({
+    try: () => JSON5.parse(turboConfigRaw),
+    catch: () =>
+      new InternalServerError({
+        message: 'Failed to parse turbo.json as JSON',
+      }),
+  });
   const packageJson =
-    yield* Schema.decodeUnknown(PackageJsonSchema)(packageJsonRaw);
+    yield* Schema.decodeUnknown(PackageJsonSchema)(packageJsonUnknown);
   const turboConfig =
-    yield* Schema.decodeUnknown(TurboConfSchema)(turboConfigRaw);
+    yield* Schema.decodeUnknown(TurboConfSchema)(turboConfigUnknown);
   return PackageDetailsResponseSchema.make({
     packageJson,
     turboConfig,

@@ -99,6 +99,11 @@ const packagesGroup = HttpApiGroup.make('packages')
   )
   .add(
     HttpApiEndpoint.get('GetPackageDetails', '/:packageName')
+      .setPath(
+        Schema.Struct({
+          packageName: Schema.String,
+        }),
+      )
       .annotate(OpenApi.Summary, 'Get the details of a package')
       .addSuccess(PackageDetailsResponseSchema),
   )
