@@ -8,16 +8,25 @@ import {
   usePacedMutations,
 } from '@tanstack/react-db';
 import { ClientOnly, createFileRoute } from '@tanstack/react-router';
+import { Loader2 } from 'lucide-react';
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { PageHeader } from '@/components/page-header';
+import { QuickActions } from '@/components/quick-actions';
+import { ColorLegend, ScriptTaskRow } from '@/components/script-task-row';
+import {
+  GlobalTaskTips,
+  PackageConfigTips,
+  RootConfigTips,
+  TipsSection,
+} from '@/components/tips-card';
 import {
   Select,
   SelectContent,
@@ -26,6 +35,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { analyzeScriptTasks, type TurboConfig } from '@/lib/task-matching';
 import type { PackageDetailsResponseSchema } from '@/services/api-contract';
 import {
   clientManagedRuntime,
@@ -38,56 +48,69 @@ export const Route = createFileRoute('/')({ component: App });
 
 function App() {
   return (
-    <div className='flex flex-col gap-4'>
-      {/* TODO: Fix Tanstack DB SSR */}
-      <ClientOnly>
+    <div className='min-h-screen bg-background'>
+      <ClientOnly fallback={<LoadingState />}>
+        <AppContent />
+      </ClientOnly>
+    </div>
+  );
+}
+
+function LoadingState() {
+  return (
+    <div className='flex min-h-screen items-center justify-center'>
+      <Loader2 className='size-8 animate-spin text-muted-foreground' />
+    </div>
+  );
+}
+
+function AppContent() {
+  // Get workspace root info from the packages list response
+  // For now, we'll use placeholder values that should come from the API
+  const cwd = '/home/ethan/listening-astro'; // TODO: Get from API
+  const packageManager = 'bun'; // TODO: Get from API
+
+  return (
+    <div className='flex flex-col'>
+      <PageHeader cwd={cwd} packageManager={packageManager} />
+      <main className='container mx-auto flex flex-col gap-8 px-6 py-8'>
         <RootConfigSection />
         <PackageConfigSection />
-      </ClientOnly>
+        <FutureFeaturesSection />
+      </main>
     </div>
   );
 }
 
 function RootConfigSection() {
   return (
-    <PageSection>
-      <RootConfigTips />
-      <ConfigFormUi />
-    </PageSection>
-  );
-}
-
-function RootConfigTips() {
-  return (
-    <TipsContainer>
-      <Card>
-        <CardHeader>Root Config Tips</CardHeader>
-        <CardContent>
-          The root turbo config has two important responsibilities:
-          <ul>
-            <li>
-              Define preset tasks configurations that packages will inherit
-              from.
-            </li>
-            <li>
-              Define any root specific tasks that you want to link to any other
-              turbo recipe.
-            </li>
-          </ul>
-        </CardContent>
-      </Card>
-    </TipsContainer>
+    <section>
+      <h2 className='mb-4 font-semibold text-lg'>Root Configuration</h2>
+      <div className='grid gap-6 lg:grid-cols-[350px_1fr]'>
+        <TipsSection>
+          <RootConfigTips />
+          <GlobalTaskTips />
+        </TipsSection>
+        <div className='rounded-lg border border-border bg-card p-6'>
+          <p className='text-muted-foreground text-sm'>
+            Root turbo.json configuration editor coming soon. This will allow
+            you to manage default task configurations that packages inherit.
+          </p>
+        </div>
+      </div>
+    </section>
   );
 }
 
 const PackageConfigSectionContext = createContext<{
   selectedPackageName: string;
+  selectedPackageConfigType: 'none' | 'json' | 'jsonc';
   setSelectedPackageName: (packageName: string) => void;
 }>({
   selectedPackageName: '',
-  setSelectedPackageName: (packageName: string) => {
-    console.log('setSelectedPackageName', packageName);
-  },
+  selectedPackageConfigType: 'none',
+  // biome-ignore lint/suspicious/noEmptyBlockStatements: Default context value
+  setSelectedPackageName: () => {},
 });
 
 const useSelectedPackageDetails = () => {
@@ -108,52 +131,18 @@ const useSelectedPackageDetails = () => {
 };
 
 function PackageConfigSection() {
+  const { data: packages } = useLiveQuery(
+    (q) =>
+      q.from({ pkg: packagesCollection }).select(({ pkg }) => ({
+        ...pkg,
+      })),
+    [],
+  );
+
   const [selectedPackageName, setSelectedPackageName] = useState<string>('');
-  return (
-    <PackageConfigSectionContext.Provider
-      value={{ selectedPackageName, setSelectedPackageName }}
-    >
-      <PageSection>
-        <PackageConfigTips />
-        <ConfigFormUi />
-      </PageSection>
-    </PackageConfigSectionContext.Provider>
-  );
-}
 
-function PackageConfigTips() {
-  return (
-    <TipsContainer>
-      <Card>
-        <CardHeader>Package Config Tips</CardHeader>
-        <CardContent>
-          <PackageSelector />
-          The package config does not need to define a turbo config at all. If
-          it does, it should:
-          <ul>
-            <li>Extend the root turbo config.</li>
-            <li>Override any of the root defaults.</li>
-            <li>
-              Define any package specific tasks that you want to link to any
-              other turbo recipe.
-            </li>
-          </ul>
-        </CardContent>
-      </Card>
-    </TipsContainer>
-  );
-}
-
-function PackageSelector() {
-  const { data: packages } = useLiveQuery((q) =>
-    q.from({ pkg: packagesCollection }).select(({ pkg }) => ({
-      ...pkg,
-    })),
-  );
-
-  const { selectedPackageName, setSelectedPackageName } = useContext(
-    PackageConfigSectionContext,
-  );
+  const selectedPackage = packages?.find((p) => p.name === selectedPackageName);
+  const selectedPackageConfigType = selectedPackage?.configType ?? 'none';
 
   const [initialized, setInitialized] = useState(false);
   useEffect(() => {
@@ -161,21 +150,78 @@ function PackageSelector() {
     if (initialized || !firstPackageName) return;
     setInitialized(true);
     setSelectedPackageName(firstPackageName);
-  }, [initialized, packages, setSelectedPackageName]);
+  }, [initialized, packages]);
+
+  const handleConvertToJsonc = () => {
+    // TODO: Call API to convert to JSONC
+    console.log('Convert to JSONC:', selectedPackageName);
+    return Promise.resolve();
+  };
 
   return (
-    <Select onValueChange={setSelectedPackageName} value={selectedPackageName}>
-      <SelectTrigger>
-        <SelectValue placeholder='Select a package' />
-      </SelectTrigger>
-      <SelectContent>
-        {packages?.map((pkg) => (
-          <SelectItem key={pkg.name} value={pkg.name}>
-            {pkg.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <PackageConfigSectionContext.Provider
+      value={{
+        selectedPackageName,
+        selectedPackageConfigType,
+        setSelectedPackageName,
+      }}
+    >
+      <section>
+        <h2 className='mb-4 font-semibold text-lg'>Package Configuration</h2>
+        <div className='grid gap-6 lg:grid-cols-[350px_1fr]'>
+          <div className='flex flex-col gap-4'>
+            <PackageSelector packages={packages ?? []} />
+            <TipsSection>
+              <PackageConfigTips />
+            </TipsSection>
+            {selectedPackageName && (
+              <QuickActions
+                configType={selectedPackageConfigType}
+                onConvertToJsonc={handleConvertToJsonc}
+                packageName={selectedPackageName}
+              />
+            )}
+          </div>
+          <ConfigFormUi />
+        </div>
+      </section>
+    </PackageConfigSectionContext.Provider>
+  );
+}
+
+type PackageSelectorProps = {
+  packages: Array<{ name: string; path: string; configType: string }>;
+};
+
+function PackageSelector({ packages }: PackageSelectorProps) {
+  const { selectedPackageName, setSelectedPackageName } = useContext(
+    PackageConfigSectionContext,
+  );
+
+  return (
+    <div className='space-y-2'>
+      <span className='font-medium text-sm'>Select Package</span>
+      <Select
+        onValueChange={setSelectedPackageName}
+        value={selectedPackageName}
+      >
+        <SelectTrigger aria-label='Select package' className='w-full'>
+          <SelectValue placeholder='Select a package' />
+        </SelectTrigger>
+        <SelectContent>
+          {packages.map((pkg) => (
+            <SelectItem key={pkg.name} value={pkg.name}>
+              <div className='flex items-center gap-2'>
+                <span>{pkg.name}</span>
+                <span className='text-muted-foreground text-xs'>
+                  ({pkg.path})
+                </span>
+              </div>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
@@ -186,18 +232,14 @@ function ConfigFormUi() {
         <TabsTrigger value='package.json'>package.json</TabsTrigger>
         <TabsTrigger value='turbo.json'>turbo.json</TabsTrigger>
       </TabsList>
-      <TabsContent value='package.json'>
+      <TabsContent className='mt-4' value='package.json'>
         <PackageJsonForm />
       </TabsContent>
-      <TabsContent value='turbo.json'>
+      <TabsContent className='mt-4' value='turbo.json'>
         <TurboJsonForm />
       </TabsContent>
     </Tabs>
   );
-}
-
-function TipsContainer({ children }: { children: React.ReactNode }) {
-  return <div className='flex-1 flex-col gap-4'>{children}</div>;
 }
 
 function assertUpdateTransaction<T extends object>(
@@ -263,30 +305,55 @@ function PackageJsonForm() {
     strategy: debounceStrategy({ wait: 500 }),
   });
 
-  const handleChange = (scriptName: string, value: string) => {
+  // Analyze scripts for task matching
+  const scriptInfos = useMemo(() => {
+    const scripts = details?.packageJson.scripts ?? {};
+    const localTurboConfig = details?.turboConfig as TurboConfig | null;
+    // TODO: Get root turbo config from API
+    const rootTurboConfig: TurboConfig | null = null;
+
+    return analyzeScriptTasks(scripts, localTurboConfig, rootTurboConfig);
+  }, [details?.packageJson.scripts, details?.turboConfig]);
+
+  const handleScriptValueChange = (scriptName: string, value: string) => {
     mutate({ scriptName, value });
   };
 
+  if (!details) {
+    return (
+      <div className='flex items-center justify-center py-12'>
+        <Loader2 className='size-6 animate-spin text-muted-foreground' />
+      </div>
+    );
+  }
+
   return (
-    <div>
-      {pending && <div>Saving...</div>}
+    <div className='space-y-4'>
+      <div className='flex items-center justify-between'>
+        <h3 className='font-medium'>Scripts</h3>
+        {pending && (
+          <div className='flex items-center gap-2 text-muted-foreground text-sm'>
+            <Loader2 className='size-4 animate-spin' />
+            Saving...
+          </div>
+        )}
+      </div>
+
+      <ColorLegend />
+
       <div className='flex flex-col gap-2'>
-        {Object.entries(details?.packageJson.scripts ?? {}).map(
-          ([scriptName, value]) => (
-            <div className='flex gap-2' key={scriptName}>
-              <Input
-                onChange={(e) => handleChange(scriptName, e.target.value)}
-                type='text'
-                value={scriptName}
-              />
-              <span>:</span>
-              <Input
-                onChange={(e) => handleChange(scriptName, e.target.value)}
-                type='text'
-                value={value}
-              />
-            </div>
-          ),
+        {scriptInfos.length > 0 ? (
+          scriptInfos.map((info) => (
+            <ScriptTaskRow
+              info={info}
+              key={info.scriptName}
+              onScriptValueChange={handleScriptValueChange}
+            />
+          ))
+        ) : (
+          <p className='py-4 text-center text-muted-foreground text-sm'>
+            No scripts defined in package.json
+          </p>
         )}
       </div>
     </div>
@@ -294,9 +361,112 @@ function PackageJsonForm() {
 }
 
 function TurboJsonForm() {
-  return <div>TurboJsonForm</div>;
+  const [details] = useSelectedPackageDetails();
+  const { selectedPackageConfigType } = useContext(PackageConfigSectionContext);
+
+  if (!details) {
+    return (
+      <div className='flex items-center justify-center py-12'>
+        <Loader2 className='size-6 animate-spin text-muted-foreground' />
+      </div>
+    );
+  }
+
+  if (selectedPackageConfigType === 'none') {
+    return (
+      <div className='rounded-lg border border-border border-dashed bg-muted/30 p-8 text-center'>
+        <p className='text-muted-foreground'>
+          This package doesn't have a turbo.json file.
+        </p>
+        <p className='mt-2 text-muted-foreground text-sm'>
+          Use the "Quick Actions" panel to create one with JSONC support.
+        </p>
+      </div>
+    );
+  }
+
+  const tasks = details.turboConfig?.tasks ?? {};
+  const taskEntries = Object.entries(tasks);
+
+  return (
+    <div className='space-y-4'>
+      <div className='flex items-center justify-between'>
+        <h3 className='font-medium'>Tasks</h3>
+        <span className='text-muted-foreground text-sm'>
+          {selectedPackageConfigType === 'jsonc' ? 'turbo.jsonc' : 'turbo.json'}
+        </span>
+      </div>
+
+      {taskEntries.length > 0 ? (
+        <div className='space-y-3'>
+          {taskEntries.map(([taskName, task]) => (
+            <div
+              className='rounded-lg border border-border bg-card p-4'
+              key={taskName}
+            >
+              <div className='flex items-start justify-between'>
+                <h4 className='font-medium font-mono text-sm'>{taskName}</h4>
+              </div>
+              <div className='mt-2 grid gap-2 text-muted-foreground text-sm'>
+                {task.dependsOn && task.dependsOn.length > 0 && (
+                  <div>
+                    <span className='font-medium'>dependsOn:</span>{' '}
+                    {task.dependsOn.join(', ')}
+                  </div>
+                )}
+                {task.inputs && task.inputs.length > 0 && (
+                  <div>
+                    <span className='font-medium'>inputs:</span>{' '}
+                    {task.inputs.join(', ')}
+                  </div>
+                )}
+                {task.outputs && task.outputs.length > 0 && (
+                  <div>
+                    <span className='font-medium'>outputs:</span>{' '}
+                    {task.outputs.join(', ')}
+                  </div>
+                )}
+                {task.cache !== undefined && (
+                  <div>
+                    <span className='font-medium'>cache:</span>{' '}
+                    {task.cache ? 'true' : 'false'}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className='py-4 text-center text-muted-foreground text-sm'>
+          No tasks defined in turbo config
+        </p>
+      )}
+    </div>
+  );
 }
 
-function PageSection({ children }: { children: React.ReactNode }) {
-  return <div className='flex gap-4'>{children}</div>;
+function FutureFeaturesSection() {
+  return (
+    <section className='rounded-lg border border-border border-dashed bg-muted/20 p-6'>
+      <h2 className='mb-4 font-semibold text-lg text-muted-foreground'>
+        Coming Soon
+      </h2>
+      <div className='grid gap-4 md:grid-cols-2'>
+        <div className='space-y-2'>
+          <h3 className='font-medium'>Task Dependency Graph</h3>
+          <p className='text-muted-foreground text-sm'>
+            Visual graph showing task dependencies across packages. Select a
+            task and package to see what other tasks would be invoked.
+          </p>
+        </div>
+        <div className='space-y-2'>
+          <h3 className='font-medium'>File Inputs/Outputs Explorer</h3>
+          <p className='text-muted-foreground text-sm'>
+            See which files are considered inputs and outputs based on turbo
+            config glob patterns.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
 }
