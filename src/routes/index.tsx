@@ -51,8 +51,8 @@ function App() {
 function RootConfigSection() {
   return (
     <PageSection>
-      <ConfigFormUi />
       <RootConfigTips />
+      <ConfigFormUi />
     </PageSection>
   );
 }
