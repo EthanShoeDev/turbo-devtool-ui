@@ -4,14 +4,17 @@ import {
   parseLoadSubsetOptions,
   type TransactionWithMutations,
 } from '@tanstack/react-db';
+import type { QueryFunctionContext, QueryKey } from '@tanstack/react-query';
 import { Effect, ManagedRuntime } from 'effect';
 import { createEffectQueryFromManagedRuntime } from 'effect-query';
 import { getContext } from '@/integrations/tanstack-query/root-provider';
 import {
   ApiHttpApiContract,
+  type ListPackagesResponseSchema,
   type PackageDetailsResponseSchema,
+  type PackageItemSchema,
 } from '@/services/api-contract';
-import { effectQueryCollectionOptions } from '@/services/effect-query-collection';
+import { effectQueryWithCollection } from '@/services/effect-query-collection';
 
 export class ApiClient extends Effect.Service<ApiClient>()(
   'Listening/ApiClient',
@@ -30,23 +33,43 @@ const { queryClient } = getContext();
 
 export const packagesQueryKey = ['packages'] as const;
 
+// Type aliases for cleaner code
+type PackageItem = typeof PackageItemSchema.Type;
+type ListPackagesResponse = typeof ListPackagesResponseSchema.Type;
+type PackageDetails = typeof PackageDetailsResponseSchema.Type;
+
 const listPackagesEffect = Effect.gen(function* () {
   const api = yield* ApiClient;
   return yield* api.packages.ListPackages();
 });
 
+// Create packages query and collection with shared data
+// - primaryQueryOptions: Access full API response (including packageManager, path)
+// - collectionOptions: TanStack DB collection of package items
+// Only ONE network request - collection reads from primary cache via ensureQueryData
 const {
+  primaryQueryOptions: packagesQueryOptions,
   collectionOptions: packagesCollectionOptions,
-  queryOptions: packagesQueryOptions,
-} = effectQueryCollectionOptions({
+} = effectQueryWithCollection<
+  PackageItem,
+  ListPackagesResponse,
+  { _tag: string },
+  ApiClient,
+  typeof packagesQueryKey,
+  string
+>({
   eq,
   runtime: clientManagedRuntime,
   queryKey: packagesQueryKey,
   queryFn: () => listPackagesEffect,
-  select: (data) => [...data.packages.items],
+  selectItems: (data) => [...data.packages.items],
   getKey: (item) => item.name,
   queryClient,
 });
+
+// Export for use with useQuery() to access workspace metadata
+// This reads from the same cache as packagesCollection, no extra request
+export { packagesQueryOptions };
 
 const urlEncode = (str: string) => encodeURIComponent(str);
 
@@ -55,10 +78,7 @@ const urlEncode = (str: string) => encodeURIComponent(str);
 export const packagesCollection = createCollection(packagesCollectionOptions);
 
 export const persistPackageDetailsUpdate = (
-  transaction: TransactionWithMutations<
-    typeof PackageDetailsResponseSchema.Type,
-    'update'
-  >,
+  transaction: TransactionWithMutations<PackageDetails, 'update'>,
 ) =>
   Effect.gen(function* () {
     yield* Effect.log('Persisting package detail updates');
@@ -87,25 +107,39 @@ export const persistPackageDetailsUpdate = (
     });
   });
 
+const detailsQueryKey = ['details'] as const;
+
 const { collectionOptions: detailsCollectionOptions } =
-  effectQueryCollectionOptions({
+  effectQueryWithCollection<
+    PackageDetails,
+    Array<PackageDetails>,
+    { _tag: string },
+    ApiClient,
+    typeof detailsQueryKey,
+    string
+  >({
     eq,
     runtime: clientManagedRuntime,
-    queryKey: ['details'] as const,
-    queryFn: (ctx) =>
+    queryKey: detailsQueryKey,
+    queryFn: (ctx: QueryFunctionContext<QueryKey>) =>
       Effect.gen(function* () {
         const api = yield* ApiClient;
-        const { client: queryClient, meta } = ctx;
+        const { client: qc, meta } = ctx;
         const options = parseLoadSubsetOptions(meta?.loadSubsetOptions);
         yield* Effect.log('detailsCollection parseLoadSubsetOptions', options);
 
-        const packages = yield* Effect.tryPromise({
-          try: () => queryClient.ensureQueryData(packagesQueryOptions),
-          catch: () => Effect.die('Failed to ensure query data'),
-        });
+        // Get packages from the packages query cache (no extra network request)
+        const packagesData = (yield* Effect.tryPromise({
+          try: () =>
+            qc.ensureQueryData(
+              packagesQueryOptions as Parameters<typeof qc.ensureQueryData>[0],
+            ),
+          catch: () => Effect.die('Failed to ensure packages query data'),
+        })) as ListPackagesResponse;
 
+        // Fetch details for each package
         const details = yield* Effect.all(
-          packages.map((p) =>
+          packagesData.packages.items.map((p) =>
             api.packages.GetPackageDetails({
               path: {
                 packageName: urlEncode(p.name),
@@ -115,9 +149,12 @@ const { collectionOptions: detailsCollectionOptions } =
         );
         return details;
       }).pipe(Effect.orDie),
-    select: (data) => data,
+    selectItems: (data) => data,
     getKey: (item) => item.packageJson.name,
-    onUpdate: ({ transaction }) => persistPackageDetailsUpdate(transaction),
+    onUpdate: ({ transaction }) =>
+      persistPackageDetailsUpdate(
+        transaction as TransactionWithMutations<PackageDetails, 'update'>,
+      ),
     queryClient,
   });
 

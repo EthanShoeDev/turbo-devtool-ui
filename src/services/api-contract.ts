@@ -22,20 +22,21 @@ export const TurboLsOutputJsonSchema = Schema.Struct({
   }),
 });
 
+export const PackageItemSchema = Schema.Struct({
+  ...TurboLsOutputJsonSchema.fields.packages.fields.items.value.fields,
+  configType: Schema.Union(
+    Schema.Literal('none'),
+    Schema.Literal('json'),
+    Schema.Literal('jsonc'),
+  ),
+  isWorkspaceRoot: Schema.Boolean,
+});
+
 export const ListPackagesResponseSchema = Schema.Struct({
   ...TurboLsOutputJsonSchema.fields,
   packages: Schema.Struct({
     ...TurboLsOutputJsonSchema.fields.packages.fields,
-    items: Schema.Array(
-      Schema.Struct({
-        ...TurboLsOutputJsonSchema.fields.packages.fields.items.value.fields,
-        configType: Schema.Union(
-          Schema.Literal('none'),
-          Schema.Literal('json'),
-          Schema.Literal('jsonc'),
-        ),
-      }),
-    ),
+    items: Schema.Array(PackageItemSchema),
   }),
   path: Schema.String,
 });

@@ -1,3 +1,4 @@
+import { AlertTriangle } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import {
@@ -6,7 +7,11 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import type { ScriptTaskInfo, ScriptTaskStatus } from '@/lib/task-matching';
-import { statusLabels, statusToBadgeVariant } from '@/lib/task-matching';
+import {
+  statusLabels,
+  statusToBadgeVariant,
+  warningDescriptions,
+} from '@/lib/task-matching';
 import { cn } from '@/lib/utils';
 
 type ScriptTaskRowProps = {
@@ -38,7 +43,7 @@ export function ScriptTaskRow({
   onScriptValueChange,
   disabled = false,
 }: ScriptTaskRowProps) {
-  const { scriptName, scriptValue, status, tooltipText } = info;
+  const { scriptName, scriptValue, status, tooltipText, warnings } = info;
 
   return (
     <div
@@ -63,26 +68,41 @@ export function ScriptTaskRow({
           value={scriptValue}
         />
       </div>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Badge
-            className='cursor-help'
-            variant={
-              statusToBadgeVariant[status] as
-                | 'turboTask'
-                | 'inherited'
-                | 'override'
-                | 'rootOnly'
-                | 'noTask'
-            }
-          >
-            {statusLabels[status]}
-          </Badge>
-        </TooltipTrigger>
-        <TooltipContent className='max-w-xs'>
-          <p>{tooltipText}</p>
-        </TooltipContent>
-      </Tooltip>
+      <div className='flex items-center gap-2'>
+        {warnings.map((warning) => (
+          <Tooltip key={warning}>
+            <TooltipTrigger asChild>
+              <Badge className='cursor-help' variant='warning'>
+                <AlertTriangle className='size-3' />
+                Anti-pattern
+              </Badge>
+            </TooltipTrigger>
+            <TooltipContent className='max-w-sm'>
+              <p>{warningDescriptions[warning]}</p>
+            </TooltipContent>
+          </Tooltip>
+        ))}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Badge
+              className='cursor-help'
+              variant={
+                statusToBadgeVariant[status] as
+                  | 'turboTask'
+                  | 'inherited'
+                  | 'override'
+                  | 'rootOnly'
+                  | 'noTask'
+              }
+            >
+              {statusLabels[status]}
+            </Badge>
+          </TooltipTrigger>
+          <TooltipContent className='max-w-xs'>
+            <p>{tooltipText}</p>
+          </TooltipContent>
+        </Tooltip>
+      </div>
     </div>
   );
 }

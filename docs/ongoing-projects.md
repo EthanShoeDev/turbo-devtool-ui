@@ -96,3 +96,84 @@
 - Actual API integration for "Convert to JSONC" action
 - Root turbo config fetch and display
 - CLI packaging as `npx turbo-devtools-ui`
+
+---
+
+## UI Improvement Plan - Round 2 ✅
+
+### 1. Enhanced Turbo Config Best Practices Guidance ✅
+
+**Implemented:**
+
+- Added `&&` command chaining detection in `src/lib/task-matching.ts`
+- Added `warning` badge variant to `src/components/ui/badge.tsx`
+- ScriptTaskRow now shows "Anti-pattern" warning badge with tooltip explaining why `&&` limits turbo's effectiveness
+- Tooltip guides users to split scripts (e.g., `lint:biome`, `lint:jscpd`) and use transient tasks with `"with"` config
+
+### 2. Smart Tab Switcher with Turbo Config Actions ✅
+
+**Implemented:**
+
+- Tab switcher in `ConfigFormUi` now context-aware based on `selectedPackageConfigType`
+- **No turbo config:** turbo.json tab is disabled, tooltip with "Create turbo.jsonc" button
+- **turbo.json exists:** Tab works, tooltip shows "Convert to turbo.jsonc" button
+- **turbo.jsonc exists:** Tab shows "turbo.jsonc" label, no special tooltip
+
+### 3. Root Level Editor Fix ✅
+
+**Implemented:**
+
+- Added `isWorkspaceRoot: boolean` to `PackageItemSchema` in API contract
+- Updated `api-live.ts` to include workspace root as first item in packages list
+- Root package has `isWorkspaceRoot: true` and path `.`
+- PackageSelector shows "root" badge for workspace root package
+- Root package name comes from root `package.json`
+
+### 4. Package Manager Display from API ✅
+
+**Implemented with architectural improvement:**
+
+- **Problem discovered:** TanStack DB's `queryCollectionOptions` writes arrays back to the cache via `setQueryData`, which would corrupt top-level metadata like `packageManager`.
+
+- **Solution:** Created two-tier caching in `effectQueryWithCollection()`:
+
+  1. **Primary query** (`["packages"]`): Fetches and caches full API response with metadata
+  2. **Collection query** (`["packages", "collection"]`): Uses `ensureQueryData` on primary, then extracts items
+
+- **Benefits:**
+
+  - Only ONE network request (collection reads from primary cache)
+  - Metadata (packageManager, cwd) preserved in primary cache
+  - Collection direct writes don't corrupt metadata (separate cache key)
+
+- **Usage:**
+
+  ```typescript
+  const { primaryQueryOptions, collectionOptions } = effectQueryWithCollection({...});
+
+  // Access metadata
+  const { data } = useQuery(primaryQueryOptions);
+  console.log(data?.packageManager);
+
+  // Collection for TanStack DB
+  const collection = createCollection(collectionOptions);
+  ```
+
+### Architecture Decision: Query vs Collection Cache Keys
+
+**Key insight from TanStack DB source code analysis:**
+
+When using `queryCollectionOptions`, the collection's direct write methods (`writeUpdate`, `writeInsert`, etc.) call `setQueryData` with just the items array:
+
+```typescript
+// From @tanstack/query-db-collection/src/manual-sync.ts
+const updatedData = Array.from(ctx.collection._state.syncedData.values());
+ctx.queryClient.setQueryData(ctx.queryKey, updatedData); // Overwrites with array!
+```
+
+This means if your API returns `{ packageManager, packages: [...] }` and you use the same queryKey for both metadata access and the collection, direct writes will corrupt the metadata.
+
+**Our solution:** Use derived query keys (`[...primaryKey, 'collection']`) so:
+
+- Primary query cache preserves full response
+- Collection has its own cache that can be overwritten safely

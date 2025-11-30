@@ -22,17 +22,25 @@ import type {
 } from 'effect-query';
 
 /**
- * Configuration for creating an Effect-powered Query Collection.
- * This bridges effect-query's Effect-based queryFn with TanStack DB collections.
+ * Configuration for creating an Effect-powered Query with optional TanStack DB collection.
+ *
+ * This creates a two-tier caching setup:
+ * 1. Primary query: Fetches raw data from the API, cached at `queryKey`
+ * 2. Collection query: Uses `ensureQueryData` on the primary query, then selects items
+ *
+ * This ensures:
+ * - Only ONE network request (via the primary query)
+ * - Metadata (like packageManager) is preserved in the primary cache
+ * - Collection has its own cache key, so direct writes don't corrupt metadata
  *
  * @template TItem - The type of items stored in the collection
  * @template TQueryFnData - The raw data type returned by the Effect
  * @template TError - The Effect error type (must have _tag for discriminated unions)
  * @template TRequirements - The Effect requirements/dependencies
- * @template TQueryKey - The query key type
+ * @template TQueryKey - The query key type for the primary query
  * @template TKey - The type of item keys (string | number)
  */
-export type EffectQueryCollectionConfig<
+export type EffectQueryWithCollectionConfig<
   TItem extends object,
   TQueryFnData,
   TError extends { _tag: string },
@@ -44,14 +52,14 @@ export type EffectQueryCollectionConfig<
   eq: EffectQuery<TRequirements>;
   /** The managed runtime to execute Effects (same one used to create eq) */
   runtime: ManagedRuntime.ManagedRuntime<TRequirements, never>;
-  /** The query key used by TanStack Query to identify this query */
+  /** The query key for the PRIMARY query (stores raw API response with metadata) */
   queryKey: TQueryKey;
   /** Effect-returning function that fetches data from the server */
   queryFn: (
     context: QueryFunctionContext<TQueryKey>,
   ) => Effect.Effect<TQueryFnData, TError, TRequirements>;
-  /** Function that extracts array items from the query response */
-  select: (data: TQueryFnData) => Array<TItem>;
+  /** Function that extracts array items from the query response for the collection */
+  selectItems: (data: TQueryFnData) => Array<TItem>;
   /** Function to extract a unique key from each item */
   getKey: (item: TItem) => TKey;
   /** The TanStack Query client instance */
@@ -68,58 +76,104 @@ export type EffectQueryCollectionConfig<
   staleTime?: number;
   /** Metadata to pass to the query */
   meta?: Record<string, unknown>;
+  /** Handler for update mutations */
+  onUpdate?: (
+    params: UpdateMutationFnParams<TItem, TKey, UtilsRecord>,
+  ) => Effect.Effect<void, TError, TRequirements>;
 };
 
 /**
- * The return type of effectQueryCollectionOptions.
- * Provides a CollectionConfig with proper typing for Effect errors.
+ * The return type of effectQueryWithCollection.
  */
-export type EffectQueryCollectionResult<
+export type EffectQueryWithCollectionResult<
   TItem extends object,
+  TQueryFnData,
   TError extends { _tag: string },
   TKey extends string | number,
-> = CollectionConfig<
-  TItem,
-  TKey,
-  never,
-  QueryCollectionUtils<TItem, TKey, TItem, InferQueryErrorResult<TError>>
-> & {
-  schema?: never;
-  utils: QueryCollectionUtils<
+> = {
+  /**
+   * Query options for the PRIMARY query.
+   * This fetches and caches the raw API response (including metadata).
+   * Use this with useQuery() to access metadata like packageManager.
+   */
+  primaryQueryOptions:
+    | EffectQueryUnusedSkipTokenOptionsResult<
+        TQueryFnData,
+        TError,
+        TQueryFnData
+      >
+    | EffectQueryDefinedInitialDataOptionsResult<
+        TQueryFnData,
+        TError,
+        TQueryFnData
+      >;
+
+  /**
+   * Collection options for TanStack DB.
+   * Uses a derived cache key and reads from the primary query via ensureQueryData.
+   * Pass this to createCollection().
+   */
+  collectionOptions: CollectionConfig<
     TItem,
     TKey,
-    TItem,
-    InferQueryErrorResult<TError>
-  >;
+    never,
+    QueryCollectionUtils<TItem, TKey, TItem, InferQueryErrorResult<TError>>
+  > & {
+    schema?: never;
+    utils: QueryCollectionUtils<
+      TItem,
+      TKey,
+      TItem,
+      InferQueryErrorResult<TError>
+    >;
+  };
+
+  /**
+   * The derived query key used by the collection.
+   * Format: [...primaryQueryKey, 'collection']
+   */
+  collectionQueryKey: readonly [...QueryKey, 'collection'];
 };
 
 /**
- * Creates collection options that integrate effect-query with TanStack DB collections.
+ * Creates query options and collection options that share data efficiently.
  *
- * This helper:
- * 1. Uses effect-query to wrap the Effect, providing proper abort signal handling
- * 2. Preserves typed errors (EffectQueryFailure | EffectQueryDefect)
- * 3. Maintains full type inference for the collection items
+ * Architecture:
+ * - Primary query: `queryKey` → Fetches from API, stores full response with metadata
+ * - Collection: `[...queryKey, 'collection']` → Reads from primary via ensureQueryData
+ *
+ * This ensures:
+ * - Only ONE network request
+ * - Metadata preserved in primary cache (not corrupted by collection direct writes)
+ * - Collection can use direct writes without side effects
  *
  * @example
  * ```typescript
- * const packagesCollection = createCollection(
- *   effectQueryCollectionOptions({
- *     eq,
- *     queryKey: ['packages'] as const,
- *     queryFn: () =>
- *       Effect.gen(function* () {
- *         const api = yield* ApiClient;
- *         return yield* api.packages.ListPackages();
- *       }),
- *     select: (data) => [...data.packages.items],
- *     getKey: (item) => item.name,
- *     queryClient,
+ * const {
+ *   primaryQueryOptions,
+ *   collectionOptions,
+ * } = effectQueryWithCollection({
+ *   eq,
+ *   runtime: clientManagedRuntime,
+ *   queryKey: ['packages'] as const,
+ *   queryFn: () => Effect.gen(function* () {
+ *     const api = yield* ApiClient;
+ *     return yield* api.packages.ListPackages();
  *   }),
- * );
+ *   selectItems: (data) => [...data.packages.items],
+ *   getKey: (item) => item.name,
+ *   queryClient,
+ * });
+ *
+ * // Use primaryQueryOptions to access metadata
+ * const { data } = useQuery(primaryQueryOptions);
+ * console.log(data?.packageManager);
+ *
+ * // Use collectionOptions for TanStack DB
+ * const packagesCollection = createCollection(collectionOptions);
  * ```
  */
-export function effectQueryCollectionOptions<
+export function effectQueryWithCollection<
   TItem extends object,
   TQueryFnData,
   TError extends { _tag: string },
@@ -127,49 +181,21 @@ export function effectQueryCollectionOptions<
   TQueryKey extends QueryKey,
   TKey extends string | number,
 >(
-  config: EffectQueryCollectionConfig<
+  config: EffectQueryWithCollectionConfig<
     TItem,
     TQueryFnData,
     TError,
     TRequirements,
     TQueryKey,
     TKey
-  > & {
-    onUpdate?: (
-      params: UpdateMutationFnParams<TItem, TKey, UtilsRecord>,
-    ) => Effect.Effect<void, TError, TRequirements>;
-  },
-): {
-  collectionOptions: EffectQueryCollectionResult<TItem, TError, TKey>;
-  // queryOptions:
-  //   | EffectQueryUnusedSkipTokenOptionsResult<
-  //       TQueryFnData,
-  //       TError,
-  //       TQueryFnData
-  //     >
-  //   | EffectQueryDefinedInitialDataOptionsResult<
-  //       TQueryFnData,
-  //       TError,
-  //       TQueryFnData
-  //     >;
-  queryOptions:
-    | EffectQueryUnusedSkipTokenOptionsResult<
-        Array<TItem>,
-        TError,
-        Array<TItem>
-      >
-    | EffectQueryDefinedInitialDataOptionsResult<
-        Array<TItem>,
-        TError,
-        Array<TItem>
-      >;
-} {
+  >,
+): EffectQueryWithCollectionResult<TItem, TQueryFnData, TError, TKey> {
   const {
     eq,
     queryKey,
     runtime,
     queryFn: effectQueryFn,
-    select,
+    selectItems,
     getKey,
     queryClient,
     enabled,
@@ -181,38 +207,42 @@ export function effectQueryCollectionOptions<
     onUpdate,
   } = config;
 
-  // Use effect-query to wrap the Effect, getting proper abort signal handling
-  // and error wrapping (EffectQueryFailure | EffectQueryDefect).
-  // We widen the queryKey type here to satisfy effect-query's generic constraints.
-  const wrappedOptions = eq.queryOptions({
+  // Create the PRIMARY query options using effect-query
+  // This is the source of truth - fetches from API and caches full response
+  const primaryQueryOptions = eq.queryOptions({
     queryKey: queryKey as QueryKey,
     queryFn: effectQueryFn as (
       context: QueryFunctionContext<QueryKey>,
     ) => Effect.Effect<TQueryFnData, TError, TRequirements>,
   });
 
-  // Compose the wrapped queryFn with the select function.
-  // This produces a queryFn that returns Promise<TItem[]> directly,
-  // which matches what queryCollectionOptions expects.
-  const composedQueryFn = async (
-    context: QueryFunctionContext<QueryKey>,
+  // Derive the collection's query key from the primary key
+  const collectionQueryKey = [...queryKey, 'collection'] as const;
+
+  // Collection's queryFn reads from the primary query cache via ensureQueryData
+  // This triggers the primary query if not cached, ensuring only 1 network request
+  const collectionQueryFn = async (
+    _context: QueryFunctionContext<QueryKey>,
   ): Promise<Array<TItem>> => {
-    // wrappedOptions.queryFn can return T | Promise<T>, but effect-query
-    // always returns Promise in practice for async Effect execution
-    const rawData = (await wrappedOptions.queryFn(context)) as TQueryFnData;
-    return select(rawData);
+    // ensureQueryData will:
+    // 1. Return cached data if fresh
+    // 2. Trigger a fetch if stale/missing (using primaryQueryOptions)
+    const rawData = await queryClient.ensureQueryData(
+      primaryQueryOptions as Parameters<typeof queryClient.ensureQueryData>[0],
+    );
+    return selectItems(rawData as TQueryFnData);
   };
 
-  // Build the collection config object
+  // Build the collection config
   const collectionConfig: QueryCollectionConfig<
     TItem,
-    typeof composedQueryFn,
+    typeof collectionQueryFn,
     InferQueryErrorResult<TError>,
     QueryKey,
     TKey
   > = {
-    queryKey,
-    queryFn: composedQueryFn,
+    queryKey: collectionQueryKey as unknown as QueryKey,
+    queryFn: collectionQueryFn,
     getKey,
     queryClient,
   };
@@ -225,28 +255,30 @@ export function effectQueryCollectionOptions<
   if (retryDelay !== undefined) collectionConfig.retryDelay = retryDelay;
   if (staleTime !== undefined) collectionConfig.staleTime = staleTime;
   if (meta !== undefined) collectionConfig.meta = meta;
-  if (onUpdate !== undefined)
+  if (onUpdate !== undefined) {
     collectionConfig.onUpdate = async (params) =>
       runtime.runPromise(onUpdate(params));
+  }
 
-  // Following effect-query's pattern: use `as unknown as` at the type boundary
-  // to bridge between the generic constraints of queryCollectionOptions and our
-  // more specific return type. The runtime behavior is correct; this cast is
-  // purely to satisfy TypeScript's structural type checking.
   return {
+    primaryQueryOptions: primaryQueryOptions as EffectQueryWithCollectionResult<
+      TItem,
+      TQueryFnData,
+      TError,
+      TKey
+    >['primaryQueryOptions'],
     collectionOptions: queryCollectionOptions(
       collectionConfig,
-    ) as unknown as EffectQueryCollectionResult<TItem, TError, TKey>,
-    queryOptions: wrappedOptions as unknown as
-      | EffectQueryUnusedSkipTokenOptionsResult<
-          Array<TItem>,
-          TError,
-          Array<TItem>
-        >
-      | EffectQueryDefinedInitialDataOptionsResult<
-          Array<TItem>,
-          TError,
-          Array<TItem>
-        >,
+    ) as unknown as EffectQueryWithCollectionResult<
+      TItem,
+      TQueryFnData,
+      TError,
+      TKey
+    >['collectionOptions'],
+    collectionQueryKey,
   };
 }
+
+// Re-export for backwards compatibility and simpler use cases
+// where you don't need separate metadata access
+export { effectQueryWithCollection as effectQueryCollectionOptions };

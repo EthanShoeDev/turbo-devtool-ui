@@ -26,6 +26,11 @@ export type ScriptTaskStatus =
   | 'noTask'; // Script has no matching turbo task
 
 /**
+ * Warning types for scripts
+ */
+export type ScriptWarning = 'commandChaining';
+
+/**
  * Information about a script's turbo task status
  */
 export type ScriptTaskInfo = {
@@ -35,6 +40,22 @@ export type ScriptTaskInfo = {
   localTask?: TurboTask;
   inheritedTask?: TurboTask;
   tooltipText: string;
+  warnings: Array<ScriptWarning>;
+};
+
+/**
+ * Check if a script value contains command chaining (&&)
+ */
+export function hasCommandChaining(scriptValue: string): boolean {
+  return scriptValue.includes('&&');
+}
+
+/**
+ * Warning descriptions
+ */
+export const warningDescriptions: Record<ScriptWarning, string> = {
+  commandChaining:
+    'This script uses && to chain commands. Consider splitting into separate scripts (e.g., lint:biome, lint:jscpd) and using a transient turbo task with "with" config to control concurrency.',
 };
 
 /**
@@ -56,6 +77,12 @@ export function analyzeScriptTasks(
 
     let status: ScriptTaskStatus;
     let tooltipText: string;
+    const warnings: Array<ScriptWarning> = [];
+
+    // Check for command chaining anti-pattern
+    if (hasCommandChaining(scriptValue)) {
+      warnings.push('commandChaining');
+    }
 
     if (isRootOnlyTask) {
       status = 'rootOnly';
@@ -83,6 +110,7 @@ export function analyzeScriptTasks(
       localTask,
       inheritedTask,
       tooltipText,
+      warnings,
     });
   }
 

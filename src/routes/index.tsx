@@ -7,8 +7,9 @@ import {
   useLiveQuery,
   usePacedMutations,
 } from '@tanstack/react-db';
+import { useQuery } from '@tanstack/react-query';
 import { ClientOnly, createFileRoute } from '@tanstack/react-router';
-import { Loader2 } from 'lucide-react';
+import { FileJson2, Loader2 } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -27,6 +28,7 @@ import {
   RootConfigTips,
   TipsSection,
 } from '@/components/tips-card';
+import { Button } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -35,12 +37,18 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { analyzeScriptTasks, type TurboConfig } from '@/lib/task-matching';
 import type { PackageDetailsResponseSchema } from '@/services/api-contract';
 import {
   clientManagedRuntime,
   detailsCollection,
   packagesCollection,
+  packagesQueryOptions,
   persistPackageDetailsUpdate,
 } from '@/services/client-runtime';
 
@@ -65,10 +73,13 @@ function LoadingState() {
 }
 
 function AppContent() {
-  // Get workspace root info from the packages list response
-  // For now, we'll use placeholder values that should come from the API
-  const cwd = '/home/ethan/listening-astro'; // TODO: Get from API
-  const packageManager = 'bun'; // TODO: Get from API
+  // Get workspace metadata from the primary packages query
+  // This is the same cache that packagesCollection reads from via ensureQueryData
+  // so there's only ONE network request
+  const { data: packagesData } = useQuery(packagesQueryOptions);
+
+  const cwd = packagesData?.path ?? 'Loading...';
+  const packageManager = packagesData?.packageManager ?? '...';
 
   return (
     <div className='flex flex-col'>
@@ -85,18 +96,10 @@ function AppContent() {
 function RootConfigSection() {
   return (
     <section>
-      <h2 className='mb-4 font-semibold text-lg'>Root Configuration</h2>
-      <div className='grid gap-6 lg:grid-cols-[350px_1fr]'>
-        <TipsSection>
-          <RootConfigTips />
-          <GlobalTaskTips />
-        </TipsSection>
-        <div className='rounded-lg border border-border bg-card p-6'>
-          <p className='text-muted-foreground text-sm'>
-            Root turbo.json configuration editor coming soon. This will allow
-            you to manage default task configurations that packages inherit.
-          </p>
-        </div>
+      <h2 className='mb-4 font-semibold text-lg'>Root Configuration Tips</h2>
+      <div className='grid gap-6 lg:grid-cols-[1fr_1fr]'>
+        <RootConfigTips />
+        <GlobalTaskTips />
       </div>
     </section>
   );
@@ -190,7 +193,12 @@ function PackageConfigSection() {
 }
 
 type PackageSelectorProps = {
-  packages: Array<{ name: string; path: string; configType: string }>;
+  packages: Array<{
+    name: string;
+    path: string;
+    configType: string;
+    isWorkspaceRoot: boolean;
+  }>;
 };
 
 function PackageSelector({ packages }: PackageSelectorProps) {
@@ -212,10 +220,18 @@ function PackageSelector({ packages }: PackageSelectorProps) {
           {packages.map((pkg) => (
             <SelectItem key={pkg.name} value={pkg.name}>
               <div className='flex items-center gap-2'>
-                <span>{pkg.name}</span>
-                <span className='text-muted-foreground text-xs'>
-                  ({pkg.path})
+                <span className={pkg.isWorkspaceRoot ? 'font-semibold' : ''}>
+                  {pkg.name}
                 </span>
+                {pkg.isWorkspaceRoot ? (
+                  <span className='rounded bg-blue-100 px-1.5 py-0.5 text-blue-800 text-xs dark:bg-blue-900 dark:text-blue-300'>
+                    root
+                  </span>
+                ) : (
+                  <span className='text-muted-foreground text-xs'>
+                    ({pkg.path})
+                  </span>
+                )}
               </div>
             </SelectItem>
           ))}
@@ -226,11 +242,77 @@ function PackageSelector({ packages }: PackageSelectorProps) {
 }
 
 function ConfigFormUi() {
+  const { selectedPackageConfigType, selectedPackageName } = useContext(
+    PackageConfigSectionContext,
+  );
+
+  const hasTurboConfig = selectedPackageConfigType !== 'none';
+  const isJsonc = selectedPackageConfigType === 'jsonc';
+
+  const handleCreateTurboConfig = () => {
+    // TODO: Call API to create turbo.jsonc
+    console.log('Create turbo.jsonc for:', selectedPackageName);
+  };
+
+  const handleConvertToJsonc = () => {
+    // TODO: Call API to convert to jsonc
+    console.log('Convert to turbo.jsonc for:', selectedPackageName);
+  };
+
   return (
     <Tabs className='flex-1' defaultValue='package.json'>
       <TabsList>
         <TabsTrigger value='package.json'>package.json</TabsTrigger>
-        <TabsTrigger value='turbo.json'>turbo.json</TabsTrigger>
+        {hasTurboConfig ? (
+          isJsonc ? (
+            <TabsTrigger value='turbo.json'>turbo.jsonc</TabsTrigger>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <TabsTrigger value='turbo.json'>turbo.json</TabsTrigger>
+              </TooltipTrigger>
+              <TooltipContent className='flex flex-col gap-2 p-3'>
+                <p className='text-sm'>
+                  This package uses <code>turbo.json</code>. Convert to JSONC
+                  for comment support.
+                </p>
+                <Button
+                  className='text-foreground'
+                  onClick={handleConvertToJsonc}
+                  size='sm'
+                  variant='secondary'
+                >
+                  <FileJson2 className='mr-2 size-4' />
+                  Convert to turbo.jsonc
+                </Button>
+              </TooltipContent>
+            </Tooltip>
+          )
+        ) : (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span>
+                <TabsTrigger disabled value='turbo.json'>
+                  turbo.json
+                </TabsTrigger>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent className='flex flex-col gap-2 p-3'>
+              <p className='text-sm'>
+                This package doesn't have a turbo config file.
+              </p>
+              <Button
+                className='text-foreground'
+                onClick={handleCreateTurboConfig}
+                size='sm'
+                variant='secondary'
+              >
+                <FileJson2 className='mr-2 size-4' />
+                Create turbo.jsonc
+              </Button>
+            </TooltipContent>
+          </Tooltip>
+        )}
       </TabsList>
       <TabsContent className='mt-4' value='package.json'>
         <PackageJsonForm />

@@ -51,6 +51,19 @@ const sharedEndpointErrorMapping = <A, E, R>(
     ),
   );
 
+const getPackageConfigType = (
+  files: Array<string>,
+): 'json' | 'none' | 'jsonc' => {
+  const configFile = files.find(
+    (file) => file === 'turbo.jsonc' || file === 'turbo.json',
+  );
+  return configFile
+    ? configFile.endsWith('.jsonc')
+      ? 'jsonc'
+      : 'json'
+    : 'none';
+};
+
 const lsPackages = Effect.gen(function* () {
   yield* Effect.log('Listing packages');
   const fs = yield* FileSystem.FileSystem;
@@ -58,34 +71,52 @@ const lsPackages = Effect.gen(function* () {
 
   const turboLsOutput = yield* turboLsCommand();
 
+  // Get workspace root package info
+  const rootFiles = yield* fs.readDirectory(WORKING_DIRECTORY);
+  const rootPackageJsonRaw = yield* fs.readFileString(
+    path.join(WORKING_DIRECTORY, 'package.json'),
+  );
+  const rootPackageJson = yield* Effect.try({
+    try: () => JSON.parse(rootPackageJsonRaw) as { name?: string },
+    catch: () =>
+      new InternalServerError({
+        message: 'Failed to parse root package.json',
+      }),
+  });
+  const rootPackageName = rootPackageJson.name ?? '(workspace root)';
+
+  // Build items list with workspace root first
+  const packageItems = yield* Effect.all(
+    turboLsOutput.packages.items.map((item) =>
+      Effect.gen(function* () {
+        const dirPath = path.join(WORKING_DIRECTORY, item.path);
+        yield* Effect.log(`Reading directory: ${dirPath}`);
+        const files = yield* fs.readDirectory(dirPath);
+
+        return {
+          name: item.name,
+          path: item.path,
+          configType: getPackageConfigType(files),
+          isWorkspaceRoot: false,
+        };
+      }),
+    ),
+  );
+
+  // Add workspace root at the beginning
+  const rootItem = {
+    name: rootPackageName,
+    path: '.',
+    configType: getPackageConfigType(rootFiles),
+    isWorkspaceRoot: true,
+  };
+
   const resp: typeof ListPackagesResponseSchema.Type = {
     packageManager: turboLsOutput.packageManager,
     path: WORKING_DIRECTORY,
     packages: {
-      count: turboLsOutput.packages.count,
-      items: yield* Effect.all(
-        turboLsOutput.packages.items.map((item) =>
-          Effect.gen(function* () {
-            const dirPath = path.join(WORKING_DIRECTORY, item.path);
-            yield* Effect.log(`Reading directory: ${dirPath}`);
-            const files = yield* fs.readDirectory(dirPath);
-
-            const configFile = files.find(
-              (file) => file === 'turbo.jsonc' || file === 'turbo.json',
-            );
-            const configType: 'json' | 'none' | 'jsonc' = configFile
-              ? configFile.endsWith('.jsonc')
-                ? 'jsonc'
-                : 'json'
-              : 'none';
-            return {
-              name: item.name,
-              path: item.path,
-              configType,
-            };
-          }),
-        ),
-      ),
+      count: turboLsOutput.packages.count + 1,
+      items: [rootItem, ...packageItems],
     },
   };
 
@@ -120,11 +151,34 @@ const turboLsCommand = () =>
 
 const resolvePathFromPackageName = (packageName: string) =>
   Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    // Check if this is the workspace root
+    const rootPackageJsonRaw = yield* fs.readFileString(
+      path.join(WORKING_DIRECTORY, 'package.json'),
+    );
+    const rootPackageJson = yield* Effect.try({
+      try: () => JSON.parse(rootPackageJsonRaw) as { name?: string },
+      catch: () =>
+        new InternalServerError({
+          message: 'Failed to parse root package.json',
+        }),
+    });
+    const rootPackageName = rootPackageJson.name ?? '(workspace root)';
+
+    // If it matches root, return '.'
+    if (packageName === rootPackageName) {
+      return '.';
+    }
+
+    // Otherwise look in turbo ls output
     const turboLsOutput = yield* turboLsCommand();
     const pkg = turboLsOutput.packages.items.find(
       (item) => item.name === packageName,
     );
     if (!pkg) {
+      yield* Effect.logError(`Package not found: ${packageName}`);
       throw new HttpApiError.NotFound();
     }
     return pkg.path;
