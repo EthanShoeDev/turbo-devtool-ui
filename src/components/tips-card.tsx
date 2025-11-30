@@ -1,24 +1,19 @@
-import { ChevronDown, ChevronRight, Lightbulb } from 'lucide-react';
+import { Lightbulb } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 
 type TipsCardProps = {
   title: string;
   children: ReactNode;
-  defaultExpanded?: boolean;
   variant?: 'default' | 'info' | 'warning';
 };
 
 export function TipsCard({
   title,
   children,
-  defaultExpanded = true,
   variant = 'default',
 }: TipsCardProps) {
-  const [isExpanded, setIsExpanded] = useState(defaultExpanded);
-
   const variantStyles = {
     default: 'border-border bg-card',
     info: 'border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/30',
@@ -28,10 +23,7 @@ export function TipsCard({
 
   return (
     <Card className={cn(variantStyles[variant])}>
-      <CardHeader
-        className='cursor-pointer select-none pb-2'
-        onClick={() => setIsExpanded(!isExpanded)}
-      >
+      <CardHeader className='pb-2'>
         <CardTitle className='flex items-center gap-2 text-base'>
           <Lightbulb
             className={cn(
@@ -42,18 +34,11 @@ export function TipsCard({
             )}
           />
           <span className='flex-1'>{title}</span>
-          {isExpanded ? (
-            <ChevronDown className='size-4 text-muted-foreground' />
-          ) : (
-            <ChevronRight className='size-4 text-muted-foreground' />
-          )}
         </CardTitle>
       </CardHeader>
-      {isExpanded && (
-        <CardContent className='prose prose-sm dark:prose-invert max-w-none'>
-          {children}
-        </CardContent>
-      )}
+      <CardContent className='prose prose-sm dark:prose-invert max-w-none'>
+        {children}
+      </CardContent>
     </Card>
   );
 }
@@ -154,11 +139,7 @@ export function PackageConfigTips() {
 
 export function GlobalTaskTips() {
   return (
-    <TipsCard
-      defaultExpanded={false}
-      title='Global Workspace Tasks'
-      variant='default'
-    >
+    <TipsCard title='Global Workspace Tasks' variant='default'>
       <p>
         Tasks prefixed with <code>{'//#'}</code> are{' '}
         <strong>workspace root tasks</strong>. These run only at the monorepo

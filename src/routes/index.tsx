@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-db';
 import { useQuery } from '@tanstack/react-query';
 import { ClientOnly, createFileRoute } from '@tanstack/react-router';
-import { FileJson2, Loader2 } from 'lucide-react';
+import { AlertTriangle, FileJson2, Loader2 } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -19,15 +19,19 @@ import {
   useRef,
   useState,
 } from 'react';
+import { LlmPromptSection } from '@/components/llm-prompt-section';
 import { PageHeader } from '@/components/page-header';
 import { QuickActions } from '@/components/quick-actions';
 import { ColorLegend, ScriptTaskRow } from '@/components/script-task-row';
 import {
   GlobalTaskTips,
-  PackageConfigTips,
   RootConfigTips,
   TipsSection,
 } from '@/components/tips-card';
+import {
+  TurboTaskColorLegend,
+  TurboTaskRow,
+} from '@/components/turbo-task-row';
 import { Button } from '@/components/ui/button';
 import {
   Select,
@@ -42,7 +46,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { analyzeScriptTasks, type TurboConfig } from '@/lib/task-matching';
+import {
+  analyzeScriptTasks,
+  analyzeTurboTasks,
+  checkTurboConfigIssues,
+  type TurboConfig,
+  type TurboTask,
+} from '@/lib/task-matching';
 import type { PackageDetailsResponseSchema } from '@/services/api-contract';
 import {
   clientManagedRuntime,
@@ -85,33 +95,132 @@ function AppContent() {
     <div className='flex flex-col'>
       <PageHeader cwd={cwd} packageManager={packageManager} />
       <main className='container mx-auto flex flex-col gap-8 px-6 py-8'>
-        <RootConfigSection />
-        <PackageConfigSection />
+        {/* Main split layout: Root config always visible on left, package config on right */}
+        <div className='grid gap-6 xl:grid-cols-[400px_1fr]'>
+          <RootConfigPanel />
+          <PackageConfigSection />
+        </div>
         <FutureFeaturesSection />
       </main>
     </div>
   );
 }
 
-function RootConfigSection() {
+function RootConfigPanel() {
+  // Get packages to find the workspace root
+  const { data: packages } = useLiveQuery(
+    (q) =>
+      q.from({ pkg: packagesCollection }).select(({ pkg }) => ({
+        ...pkg,
+      })),
+    [],
+  );
+
+  const rootPackage = packages?.find((p) => p.isWorkspaceRoot);
+
+  // Get root package details
+  const { data: rootDetails } = useLiveQuery(
+    (q) =>
+      q
+        .from({ details: detailsCollection })
+        .where(({ details }) =>
+          eq(details.packageJson.name, rootPackage?.name ?? ''),
+        )
+        .select(({ details }) => ({
+          ...details,
+        })),
+    [rootPackage?.name],
+  );
+
+  const rootTurboConfig = rootDetails?.[0]?.turboConfig as TurboConfig | null;
+  const rootTasks = rootTurboConfig?.tasks ?? {};
+  const taskEntries = Object.entries(rootTasks);
+
   return (
-    <section>
-      <h2 className='mb-4 font-semibold text-lg'>Root Configuration Tips</h2>
-      <div className='grid gap-6 lg:grid-cols-[1fr_1fr]'>
+    <div className='flex flex-col gap-4'>
+      <div className='rounded-lg border border-border bg-card'>
+        <div className='border-border border-b px-4 py-3'>
+          <h2 className='font-semibold text-lg'>Root turbo.json</h2>
+          <p className='text-muted-foreground text-sm'>
+            Default task configurations inherited by all packages
+          </p>
+        </div>
+
+        <div className='p-4'>
+          {!rootDetails || rootDetails.length === 0 ? (
+            <div className='flex items-center justify-center py-8'>
+              <Loader2 className='size-6 animate-spin text-muted-foreground' />
+            </div>
+          ) : taskEntries.length > 0 ? (
+            <div className='space-y-2'>
+              {taskEntries.map(([taskName, task]) => (
+                <div
+                  className='rounded-md border border-border bg-muted/30 p-3'
+                  key={taskName}
+                >
+                  <div className='flex items-center justify-between'>
+                    <span className='font-medium font-mono text-sm'>
+                      {taskName}
+                    </span>
+                    {taskName.startsWith('//#') && (
+                      <span className='rounded bg-yellow-100 px-1.5 py-0.5 text-xs text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300'>
+                        root only
+                      </span>
+                    )}
+                  </div>
+                  <div className='mt-1 flex flex-wrap gap-1 text-muted-foreground text-xs'>
+                    {task.dependsOn && task.dependsOn.length > 0 && (
+                      <span className='rounded bg-slate-100 px-1 dark:bg-slate-800'>
+                        dependsOn: {task.dependsOn.length}
+                      </span>
+                    )}
+                    {task.with && task.with.length > 0 && (
+                      <span className='rounded bg-purple-100 px-1 text-purple-800 dark:bg-purple-900 dark:text-purple-300'>
+                        with: {task.with.length}
+                      </span>
+                    )}
+                    {task.cache === false && (
+                      <span className='rounded bg-red-100 px-1 text-red-800 dark:bg-red-900 dark:text-red-300'>
+                        no cache
+                      </span>
+                    )}
+                    {task.persistent && (
+                      <span className='rounded bg-blue-100 px-1 text-blue-800 dark:bg-blue-900 dark:text-blue-300'>
+                        persistent
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className='py-4 text-center text-muted-foreground text-sm'>
+              No tasks defined in root turbo config
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Tips section below root config */}
+      <TipsSection>
         <RootConfigTips />
         <GlobalTaskTips />
-      </div>
-    </section>
+      </TipsSection>
+    </div>
   );
 }
 
 const PackageConfigSectionContext = createContext<{
   selectedPackageName: string;
   selectedPackageConfigType: 'none' | 'json' | 'jsonc';
+  isWorkspaceRoot: boolean;
+  rootTurboConfig: TurboConfig | null;
   setSelectedPackageName: (packageName: string) => void;
 }>({
   selectedPackageName: '',
   selectedPackageConfigType: 'none',
+  isWorkspaceRoot: false,
+  rootTurboConfig: null,
   // biome-ignore lint/suspicious/noEmptyBlockStatements: Default context value
   setSelectedPackageName: () => {},
 });
@@ -146,6 +255,24 @@ function PackageConfigSection() {
 
   const selectedPackage = packages?.find((p) => p.name === selectedPackageName);
   const selectedPackageConfigType = selectedPackage?.configType ?? 'none';
+  const isWorkspaceRoot = selectedPackage?.isWorkspaceRoot ?? false;
+
+  // Get root package details for turbo config inheritance comparison
+  const rootPackage = packages?.find((p) => p.isWorkspaceRoot);
+  const { data: rootDetails } = useLiveQuery(
+    (q) =>
+      q
+        .from({ details: detailsCollection })
+        .where(({ details }) =>
+          eq(details.packageJson.name, rootPackage?.name ?? ''),
+        )
+        .select(({ details }) => ({
+          ...details,
+        })),
+    [rootPackage?.name],
+  );
+  const rootTurboConfig =
+    (rootDetails?.[0]?.turboConfig as TurboConfig) ?? null;
 
   const [initialized, setInitialized] = useState(false);
   useEffect(() => {
@@ -166,18 +293,22 @@ function PackageConfigSection() {
       value={{
         selectedPackageName,
         selectedPackageConfigType,
+        isWorkspaceRoot,
+        rootTurboConfig,
         setSelectedPackageName,
       }}
     >
-      <section>
-        <h2 className='mb-4 font-semibold text-lg'>Package Configuration</h2>
-        <div className='grid gap-6 lg:grid-cols-[350px_1fr]'>
-          <div className='flex flex-col gap-4'>
+      <div className='rounded-lg border border-border bg-card'>
+        <div className='flex items-center justify-between border-border border-b px-4 py-3'>
+          <div>
+            <h2 className='font-semibold text-lg'>Package Configuration</h2>
+            <p className='text-muted-foreground text-sm'>
+              Edit scripts and turbo tasks for selected package
+            </p>
+          </div>
+          <div className='flex items-center gap-2'>
             <PackageSelector packages={packages ?? []} />
-            <TipsSection>
-              <PackageConfigTips />
-            </TipsSection>
-            {selectedPackageName && (
+            {selectedPackageName && !isWorkspaceRoot && (
               <QuickActions
                 configType={selectedPackageConfigType}
                 onConvertToJsonc={handleConvertToJsonc}
@@ -185,10 +316,39 @@ function PackageConfigSection() {
               />
             )}
           </div>
+        </div>
+
+        <div className='p-4'>
           <ConfigFormUi />
         </div>
-      </section>
+
+        {/* LLM Prompt section */}
+        <div className='border-border border-t p-4'>
+          <LlmPromptWrapper />
+        </div>
+      </div>
     </PackageConfigSectionContext.Provider>
+  );
+}
+
+function LlmPromptWrapper() {
+  const { selectedPackageName, isWorkspaceRoot, rootTurboConfig } = useContext(
+    PackageConfigSectionContext,
+  );
+  const [details] = useSelectedPackageDetails();
+
+  if (!(details && selectedPackageName)) {
+    return null;
+  }
+
+  return (
+    <LlmPromptSection
+      isWorkspaceRoot={isWorkspaceRoot}
+      localTurboConfig={details.turboConfig as TurboConfig | null}
+      packageName={selectedPackageName}
+      rootTurboConfig={rootTurboConfig}
+      scripts={details.packageJson.scripts ?? {}}
+    />
   );
 }
 
@@ -207,37 +367,31 @@ function PackageSelector({ packages }: PackageSelectorProps) {
   );
 
   return (
-    <div className='space-y-2'>
-      <span className='font-medium text-sm'>Select Package</span>
-      <Select
-        onValueChange={setSelectedPackageName}
-        value={selectedPackageName}
-      >
-        <SelectTrigger aria-label='Select package' className='w-full'>
-          <SelectValue placeholder='Select a package' />
-        </SelectTrigger>
-        <SelectContent>
-          {packages.map((pkg) => (
-            <SelectItem key={pkg.name} value={pkg.name}>
-              <div className='flex items-center gap-2'>
-                <span className={pkg.isWorkspaceRoot ? 'font-semibold' : ''}>
-                  {pkg.name}
+    <Select onValueChange={setSelectedPackageName} value={selectedPackageName}>
+      <SelectTrigger aria-label='Select package' className='w-[280px]'>
+        <SelectValue placeholder='Select a package' />
+      </SelectTrigger>
+      <SelectContent>
+        {packages.map((pkg) => (
+          <SelectItem key={pkg.name} value={pkg.name}>
+            <div className='flex items-center gap-2'>
+              <span className={pkg.isWorkspaceRoot ? 'font-semibold' : ''}>
+                {pkg.name}
+              </span>
+              {pkg.isWorkspaceRoot ? (
+                <span className='rounded bg-blue-100 px-1.5 py-0.5 text-blue-800 text-xs dark:bg-blue-900 dark:text-blue-300'>
+                  root
                 </span>
-                {pkg.isWorkspaceRoot ? (
-                  <span className='rounded bg-blue-100 px-1.5 py-0.5 text-blue-800 text-xs dark:bg-blue-900 dark:text-blue-300'>
-                    root
-                  </span>
-                ) : (
-                  <span className='text-muted-foreground text-xs'>
-                    ({pkg.path})
-                  </span>
-                )}
-              </div>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
+              ) : (
+                <span className='text-muted-foreground text-xs'>
+                  ({pkg.path})
+                </span>
+              )}
+            </div>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -387,15 +541,15 @@ function PackageJsonForm() {
     strategy: debounceStrategy({ wait: 500 }),
   });
 
+  const { rootTurboConfig } = useContext(PackageConfigSectionContext);
+
   // Analyze scripts for task matching
   const scriptInfos = useMemo(() => {
     const scripts = details?.packageJson.scripts ?? {};
     const localTurboConfig = details?.turboConfig as TurboConfig | null;
-    // TODO: Get root turbo config from API
-    const rootTurboConfig: TurboConfig | null = null;
 
     return analyzeScriptTasks(scripts, localTurboConfig, rootTurboConfig);
-  }, [details?.packageJson.scripts, details?.turboConfig]);
+  }, [details?.packageJson.scripts, details?.turboConfig, rootTurboConfig]);
 
   const handleScriptValueChange = (scriptName: string, value: string) => {
     mutate({ scriptName, value });
@@ -443,8 +597,56 @@ function PackageJsonForm() {
 }
 
 function TurboJsonForm() {
+  const { selectedPackageName } = useContext(PackageConfigSectionContext);
   const [details] = useSelectedPackageDetails();
-  const { selectedPackageConfigType } = useContext(PackageConfigSectionContext);
+  const { selectedPackageConfigType, isWorkspaceRoot, rootTurboConfig } =
+    useContext(PackageConfigSectionContext);
+
+  // Mutation for updating turbo config
+  const [mutateTurbo, pendingTurbo] = usePacedMutationsWithPending<
+    { taskName: string; field: keyof TurboTask; value: unknown },
+    typeof PackageDetailsResponseSchema.Type
+  >({
+    onMutate: ({ taskName, field, value }) => {
+      detailsCollection.update(selectedPackageName, (draft) => {
+        if (!draft.turboConfig?.tasks) return;
+        const task = draft.turboConfig.tasks[taskName];
+        if (task) {
+          (task as Record<string, unknown>)[field] = value;
+        }
+      });
+    },
+    mutationFn: ({ transaction }) => {
+      assertUpdateTransaction(transaction);
+      return clientManagedRuntime.runPromise(
+        persistPackageDetailsUpdate(transaction),
+      );
+    },
+    strategy: debounceStrategy({ wait: 500 }),
+  });
+
+  // Check for turbo config issues
+  const configIssues = useMemo(() => {
+    if (!details?.turboConfig) return [];
+    return checkTurboConfigIssues(
+      details.turboConfig as TurboConfig,
+      isWorkspaceRoot,
+    );
+  }, [details?.turboConfig, isWorkspaceRoot]);
+
+  // Analyze tasks for color coding
+  const taskInfos = useMemo(() => {
+    const localConfig = details?.turboConfig as TurboConfig | null;
+    return analyzeTurboTasks(localConfig, rootTurboConfig, isWorkspaceRoot);
+  }, [details?.turboConfig, rootTurboConfig, isWorkspaceRoot]);
+
+  const handleTaskChange = (
+    taskName: string,
+    field: keyof TurboTask,
+    value: unknown,
+  ) => {
+    mutateTurbo({ taskName, field, value });
+  };
 
   if (!details) {
     return (
@@ -467,55 +669,112 @@ function TurboJsonForm() {
     );
   }
 
-  const tasks = details.turboConfig?.tasks ?? {};
-  const taskEntries = Object.entries(tasks);
+  const turboConfig = details.turboConfig as TurboConfig | null;
+  const extendsConfig = turboConfig?.extends ?? [];
 
   return (
     <div className='space-y-4'>
-      <div className='flex items-center justify-between'>
-        <h3 className='font-medium'>Tasks</h3>
-        <span className='text-muted-foreground text-sm'>
-          {selectedPackageConfigType === 'jsonc' ? 'turbo.jsonc' : 'turbo.json'}
-        </span>
-      </div>
-
-      {taskEntries.length > 0 ? (
-        <div className='space-y-3'>
-          {taskEntries.map(([taskName, task]) => (
+      {/* Show config issues/warnings */}
+      {configIssues.length > 0 && (
+        <div className='space-y-2'>
+          {configIssues.map((issue) => (
             <div
-              className='rounded-lg border border-border bg-card p-4'
-              key={taskName}
+              className={`flex items-start gap-3 rounded-lg border p-4 ${
+                issue.severity === 'error'
+                  ? 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30'
+                  : 'border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30'
+              }`}
+              key={issue.type}
             >
-              <div className='flex items-start justify-between'>
-                <h4 className='font-medium font-mono text-sm'>{taskName}</h4>
-              </div>
-              <div className='mt-2 grid gap-2 text-muted-foreground text-sm'>
-                {task.dependsOn && task.dependsOn.length > 0 && (
-                  <div>
-                    <span className='font-medium'>dependsOn:</span>{' '}
-                    {task.dependsOn.join(', ')}
-                  </div>
-                )}
-                {task.inputs && task.inputs.length > 0 && (
-                  <div>
-                    <span className='font-medium'>inputs:</span>{' '}
-                    {task.inputs.join(', ')}
-                  </div>
-                )}
-                {task.outputs && task.outputs.length > 0 && (
-                  <div>
-                    <span className='font-medium'>outputs:</span>{' '}
-                    {task.outputs.join(', ')}
-                  </div>
-                )}
-                {task.cache !== undefined && (
-                  <div>
-                    <span className='font-medium'>cache:</span>{' '}
-                    {task.cache ? 'true' : 'false'}
-                  </div>
+              <AlertTriangle
+                className={`mt-0.5 size-5 shrink-0 ${
+                  issue.severity === 'error'
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              />
+              <div>
+                <p
+                  className={`font-medium text-sm ${
+                    issue.severity === 'error'
+                      ? 'text-red-800 dark:text-red-200'
+                      : 'text-amber-800 dark:text-amber-200'
+                  }`}
+                >
+                  {issue.severity === 'error' ? 'Error' : 'Warning'}:{' '}
+                  {issue.type === 'missingExtends'
+                    ? 'Missing extends'
+                    : 'Invalid extends'}
+                </p>
+                <p
+                  className={`mt-1 text-sm ${
+                    issue.severity === 'error'
+                      ? 'text-red-700 dark:text-red-300'
+                      : 'text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {issue.message}
+                </p>
+                {issue.type === 'missingExtends' && (
+                  <code className='mt-2 block rounded bg-slate-100 px-2 py-1 font-mono text-xs dark:bg-slate-800'>
+                    {'"extends": ["//"]'}
+                  </code>
                 )}
               </div>
             </div>
+          ))}
+        </div>
+      )}
+
+      <div className='flex items-center justify-between'>
+        <h3 className='font-medium'>Configuration</h3>
+        <div className='flex items-center gap-2'>
+          {pendingTurbo && (
+            <div className='flex items-center gap-2 text-muted-foreground text-sm'>
+              <Loader2 className='size-4 animate-spin' />
+              Saving...
+            </div>
+          )}
+          <span className='text-muted-foreground text-sm'>
+            {selectedPackageConfigType === 'jsonc'
+              ? 'turbo.jsonc'
+              : 'turbo.json'}
+          </span>
+        </div>
+      </div>
+
+      {/* Show extends status */}
+      {!isWorkspaceRoot && (
+        <div className='rounded-lg border border-border bg-muted/30 p-3'>
+          <div className='flex items-center gap-2'>
+            <span className='font-medium text-sm'>extends:</span>
+            {extendsConfig.length > 0 ? (
+              <code className='rounded bg-emerald-100 px-2 py-0.5 font-mono text-emerald-800 text-xs dark:bg-emerald-900 dark:text-emerald-200'>
+                {JSON.stringify(extendsConfig)}
+              </code>
+            ) : (
+              <span className='text-muted-foreground text-sm italic'>
+                not set
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className='flex items-center justify-between'>
+        <h4 className='font-medium text-sm'>Tasks</h4>
+      </div>
+
+      <TurboTaskColorLegend />
+
+      {taskInfos.length > 0 ? (
+        <div className='space-y-3'>
+          {taskInfos.map((info) => (
+            <TurboTaskRow
+              info={info}
+              key={info.taskName}
+              onTaskChange={handleTaskChange}
+            />
           ))}
         </div>
       ) : (

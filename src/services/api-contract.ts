@@ -75,18 +75,21 @@ export const PackageJsonSchema = Schema.Struct({
   ),
 }).pipe(Schema.annotations({ parseOptions: { onExcessProperty: 'preserve' } }));
 
+export const TurboTaskSchema = Schema.Struct({
+  with: Schema.optional(Schema.Array(Schema.String)),
+  dependsOn: Schema.optional(Schema.Array(Schema.String)),
+  inputs: Schema.optional(Schema.Array(Schema.String)),
+  outputs: Schema.optional(Schema.Array(Schema.String)),
+  cache: Schema.optional(Schema.Boolean),
+  persistent: Schema.optional(Schema.Boolean),
+  env: Schema.optional(Schema.Array(Schema.String)),
+});
+
 export const TurboConfSchema = Schema.Struct({
+  extends: Schema.optional(Schema.Array(Schema.String)),
   tasks: Schema.Record({
     key: Schema.String,
-    value: Schema.Struct({
-      with: Schema.optional(Schema.Array(Schema.String)),
-      dependsOn: Schema.optional(Schema.Array(Schema.String)),
-      inputs: Schema.optional(Schema.Array(Schema.String)),
-      outputs: Schema.optional(Schema.Array(Schema.String)),
-      cache: Schema.optional(Schema.Boolean),
-      persistent: Schema.optional(Schema.Boolean),
-      env: Schema.optional(Schema.Array(Schema.String)),
-    }),
+    value: TurboTaskSchema,
   }),
 });
 

@@ -177,3 +177,115 @@ This means if your API returns `{ packageManager, packages: [...] }` and you use
 
 - Primary query cache preserves full response
 - Collection has its own cache that can be overwritten safely
+
+---
+
+## UI Improvement Plan - Round 3 ✅
+
+### 1. Remove Collapsibility from Configuration Tips ✅
+
+**Implemented:**
+
+- Updated `src/components/tips-card.tsx` to always show content
+- Removed `useState` for collapsed state and chevron icons
+- Tips are now always visible for better discoverability
+
+### 2. Always Show Root Config ✅
+
+**Rationale:** Package turbo configs primarily exist to override root config. Users need constant visibility of root defaults to understand inheritance.
+
+**Implemented:**
+
+- Created new `RootConfigPanel` component in `src/routes/index.tsx`
+- Split layout: Root turbo.json always visible on left, package config on right
+- Root config panel shows:
+  - All root tasks with compact display
+  - Badge indicators for root-only tasks (`//#` prefix)
+  - Quick view of task properties (dependsOn count, with, cache status, persistent)
+- Tips section moved below root config panel
+
+### 3. Turbo Config Editor Overhaul ✅
+
+**3.1 Added `extends` to Schema**
+
+- Updated `TurboConfSchema` in `src/services/api-contract.ts` to include `extends` field
+- Created separate `TurboTaskSchema` for cleaner type definitions
+
+**3.2 Missing `extends` Warning**
+
+- Added `checkTurboConfigIssues()` function to `src/lib/task-matching.ts`
+- Detects when package turbo.json is missing required `"extends": ["//"]`
+- Shows prominent error alert in `TurboJsonForm`
+- Turborepo requires `extends` in package configs (confirmed in source)
+
+**3.3 Editable Turbo Config**
+
+- Created `src/components/turbo-task-row.tsx` with:
+  - Editable inputs for all task fields (with, dependsOn, inputs, outputs, env)
+  - Checkbox controls for boolean fields (cache, persistent)
+  - Color-coded rows based on inheritance status
+- Updated `TurboJsonForm` to use `usePacedMutations` for debounced saving
+- Added `TurboTaskColorLegend` component
+
+**3.4 Color Coding for Tasks**
+
+- Added `analyzeTurboTasks()` function to compare local tasks against root
+- Task statuses: `local` (green), `overrides` (orange), `inherits` (blue), `rootTask` (yellow)
+- Badge tooltips show inheritance details and root config values for overrides
+
+### 4. LLM Prompt Section ✅
+
+**Implemented:**
+
+- Created `src/components/llm-prompt-section.tsx`
+- Compiles all detected issues (config errors, script warnings, suggestions)
+- Includes best practices documentation in generated prompt
+- Features:
+  - Issue count badges (errors, warnings, suggestions)
+  - "Copy to Clipboard" button for easy use with AI assistants
+  - Expandable prompt preview
+  - Structured prompt format for clear AI instructions
+
+**Prompt Structure:**
+
+```markdown
+# Turborepo Configuration Review
+
+## Context
+- Package: {name}
+- Is workspace root: Yes/No
+- Local/Root turbo config info
+
+## Detected Issues
+### Errors (must fix)
+### Warnings (should fix)
+### Suggestions
+
+## Turborepo Best Practices
+{comprehensive tips}
+
+## Task
+{instructions for AI}
+```
+
+### 5. Future Proposals Documented ✅
+
+Created `docs/proposals.md` with detailed proposals for:
+
+1. **Editor Sorting** - Sort scripts/tasks by name, status, or type (UI-only or persisted)
+2. **Script/Task Repository** - Curated templates for common configurations
+3. **JSONC Comment Preservation** - Options for preserving comments in turbo.jsonc files
+
+### Technical Notes
+
+**Context Updates:**
+
+- `PackageConfigSectionContext` now includes `rootTurboConfig` for inheritance comparison
+- Components can access root config without additional queries
+
+**New Types in task-matching.ts:**
+
+- `TurboTaskStatus` - Status types for turbo tasks
+- `TurboTaskInfo` - Information about a task's inheritance status
+- `TurboConfigWarning` - Warning types for config issues
+- `CollectedIssue` - Unified issue type for LLM prompt generation
