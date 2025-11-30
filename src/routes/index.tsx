@@ -7,7 +7,7 @@ import {
   useLiveQuery,
   usePacedMutations,
 } from '@tanstack/react-db';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClientOnly, createFileRoute } from '@tanstack/react-router';
 import { AlertTriangle, FileJson2, Loader2 } from 'lucide-react';
 import {
@@ -19,7 +19,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { LlmPromptSection } from '@/components/llm-prompt-section';
+import { GlobalProblemsPanel } from '@/components/global-problems-panel';
 import { PageHeader } from '@/components/page-header';
 import { QuickActions } from '@/components/quick-actions';
 import { ColorLegend, ScriptTaskRow } from '@/components/script-task-row';
@@ -50,6 +50,7 @@ import {
   analyzeScriptTasks,
   analyzeTurboTasks,
   checkTurboConfigIssues,
+  collectAllIssues,
   type TurboConfig,
   type TurboTask,
 } from '@/lib/task-matching';
@@ -83,6 +84,8 @@ function LoadingState() {
 }
 
 function AppContent() {
+  const queryClient = useQueryClient();
+
   // Get workspace metadata from the primary packages query
   // This is the same cache that packagesCollection reads from via ensureQueryData
   // so there's only ONE network request
@@ -91,9 +94,22 @@ function AppContent() {
   const cwd = packagesData?.path ?? 'Loading...';
   const packageManager = packagesData?.packageManager ?? '...';
 
+  const handleCwdChange = useCallback(
+    async (newCwd: string) => {
+      // Invalidate all queries to reload data with new CWD
+      await queryClient.invalidateQueries();
+      console.log('CWD changed to:', newCwd);
+    },
+    [queryClient],
+  );
+
   return (
     <div className='flex flex-col'>
-      <PageHeader cwd={cwd} packageManager={packageManager} />
+      <PageHeader
+        cwd={cwd}
+        onCwdChange={handleCwdChange}
+        packageManager={packageManager}
+      />
       <main className='container mx-auto flex flex-col gap-8 px-6 py-8'>
         {/* Main split layout: Root config always visible on left, package config on right */}
         <div className='grid gap-6 xl:grid-cols-[400px_1fr]'>
@@ -152,40 +168,38 @@ function RootConfigPanel() {
               <Loader2 className='size-6 animate-spin text-muted-foreground' />
             </div>
           ) : taskEntries.length > 0 ? (
-            <div className='space-y-2'>
+            <div className='space-y-1'>
               {taskEntries.map(([taskName, task]) => (
                 <div
-                  className='rounded-md border border-border bg-muted/30 p-3'
+                  className='flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2'
                   key={taskName}
                 >
-                  <div className='flex items-center justify-between'>
-                    <span className='font-medium font-mono text-sm'>
-                      {taskName}
-                    </span>
+                  <span className='font-medium font-mono text-sm'>
+                    {taskName}
+                  </span>
+                  <div className='ml-auto flex flex-wrap gap-1 text-xs'>
                     {taskName.startsWith('//#') && (
-                      <span className='rounded bg-yellow-100 px-1.5 py-0.5 text-xs text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300'>
+                      <span className='rounded bg-yellow-100 px-1.5 py-0.5 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300'>
                         root only
                       </span>
                     )}
-                  </div>
-                  <div className='mt-1 flex flex-wrap gap-1 text-muted-foreground text-xs'>
                     {task.dependsOn && task.dependsOn.length > 0 && (
-                      <span className='rounded bg-slate-100 px-1 dark:bg-slate-800'>
+                      <span className='rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800'>
                         dependsOn: {task.dependsOn.length}
                       </span>
                     )}
                     {task.with && task.with.length > 0 && (
-                      <span className='rounded bg-purple-100 px-1 text-purple-800 dark:bg-purple-900 dark:text-purple-300'>
+                      <span className='rounded bg-purple-100 px-1.5 py-0.5 text-purple-800 dark:bg-purple-900 dark:text-purple-300'>
                         with: {task.with.length}
                       </span>
                     )}
                     {task.cache === false && (
-                      <span className='rounded bg-red-100 px-1 text-red-800 dark:bg-red-900 dark:text-red-300'>
+                      <span className='rounded bg-red-100 px-1.5 py-0.5 text-red-800 dark:bg-red-900 dark:text-red-300'>
                         no cache
                       </span>
                     )}
                     {task.persistent && (
-                      <span className='rounded bg-blue-100 px-1 text-blue-800 dark:bg-blue-900 dark:text-blue-300'>
+                      <span className='rounded bg-blue-100 px-1.5 py-0.5 text-blue-800 dark:bg-blue-900 dark:text-blue-300'>
                         persistent
                       </span>
                     )}
@@ -210,17 +224,28 @@ function RootConfigPanel() {
   );
 }
 
-const PackageConfigSectionContext = createContext<{
+type AllPackageDetails = Array<{
+  packageJson: {
+    name: string;
+    scripts?: Record<string, string>;
+  };
+  turboConfig: TurboConfig | null;
+  isWorkspaceRoot: boolean;
+}>;
+
+export const PackageConfigSectionContext = createContext<{
   selectedPackageName: string;
   selectedPackageConfigType: 'none' | 'json' | 'jsonc';
   isWorkspaceRoot: boolean;
   rootTurboConfig: TurboConfig | null;
+  allPackageDetails: AllPackageDetails;
   setSelectedPackageName: (packageName: string) => void;
 }>({
   selectedPackageName: '',
   selectedPackageConfigType: 'none',
   isWorkspaceRoot: false,
   rootTurboConfig: null,
+  allPackageDetails: [],
   // biome-ignore lint/suspicious/noEmptyBlockStatements: Default context value
   setSelectedPackageName: () => {},
 });
@@ -251,6 +276,15 @@ function PackageConfigSection() {
     [],
   );
 
+  // Query all package details to compute issues
+  const { data: allDetails } = useLiveQuery(
+    (q) =>
+      q.from({ details: detailsCollection }).select(({ details }) => ({
+        ...details,
+      })),
+    [],
+  );
+
   const [selectedPackageName, setSelectedPackageName] = useState<string>('');
 
   const selectedPackage = packages?.find((p) => p.name === selectedPackageName);
@@ -259,20 +293,54 @@ function PackageConfigSection() {
 
   // Get root package details for turbo config inheritance comparison
   const rootPackage = packages?.find((p) => p.isWorkspaceRoot);
-  const { data: rootDetails } = useLiveQuery(
-    (q) =>
-      q
-        .from({ details: detailsCollection })
-        .where(({ details }) =>
-          eq(details.packageJson.name, rootPackage?.name ?? ''),
-        )
-        .select(({ details }) => ({
-          ...details,
-        })),
-    [rootPackage?.name],
+  const rootDetails = allDetails?.find(
+    (d) => d.packageJson.name === rootPackage?.name,
   );
-  const rootTurboConfig =
-    (rootDetails?.[0]?.turboConfig as TurboConfig) ?? null;
+  const rootTurboConfig = (rootDetails?.turboConfig as TurboConfig) ?? null;
+
+  // Compute all package details for GlobalProblemsPanel
+  const allPackageDetails: AllPackageDetails = useMemo(() => {
+    if (!(packages && allDetails)) return [];
+
+    return packages.map((pkg) => {
+      const details = allDetails.find((d) => d.packageJson.name === pkg.name);
+      return {
+        packageJson: {
+          name: pkg.name,
+          scripts:
+            (details?.packageJson.scripts as Record<string, string>) ?? {},
+        },
+        turboConfig: (details?.turboConfig as TurboConfig) ?? null,
+        isWorkspaceRoot: pkg.isWorkspaceRoot,
+      };
+    });
+  }, [packages, allDetails]);
+
+  // Compute issues for all packages
+  const packagesWithIssues: Array<PackageWithIssues> = useMemo(() => {
+    if (!(packages && allDetails)) return [];
+
+    return packages.map((pkg) => {
+      const details = allDetails.find((d) => d.packageJson.name === pkg.name);
+      if (!details) {
+        return { ...pkg, errorCount: 0, warningCount: 0 };
+      }
+
+      const issues = collectAllIssues(
+        (details.packageJson.scripts as Record<string, string>) ?? {},
+        details.turboConfig as TurboConfig | null,
+        rootTurboConfig,
+        pkg.isWorkspaceRoot,
+      );
+
+      const errorCount = issues.filter((i) => i.severity === 'error').length;
+      const warningCount = issues.filter(
+        (i) => i.severity === 'warning',
+      ).length;
+
+      return { ...pkg, errorCount, warningCount };
+    });
+  }, [packages, allDetails, rootTurboConfig]);
 
   const [initialized, setInitialized] = useState(false);
   useEffect(() => {
@@ -295,6 +363,7 @@ function PackageConfigSection() {
         selectedPackageConfigType,
         isWorkspaceRoot,
         rootTurboConfig,
+        allPackageDetails,
         setSelectedPackageName,
       }}
     >
@@ -307,7 +376,7 @@ function PackageConfigSection() {
             </p>
           </div>
           <div className='flex items-center gap-2'>
-            <PackageSelector packages={packages ?? []} />
+            <PackageSelector packages={packagesWithIssues} />
             {selectedPackageName && !isWorkspaceRoot && (
               <QuickActions
                 configType={selectedPackageConfigType}
@@ -321,44 +390,30 @@ function PackageConfigSection() {
         <div className='p-4'>
           <ConfigFormUi />
         </div>
-
-        {/* LLM Prompt section */}
-        <div className='border-border border-t p-4'>
-          <LlmPromptWrapper />
-        </div>
       </div>
+
+      {/* Global Problems Panel */}
+      <GlobalProblemsPanel
+        allPackageDetails={allPackageDetails}
+        onSelectPackage={setSelectedPackageName}
+        rootTurboConfig={rootTurboConfig}
+        selectedPackageName={selectedPackageName}
+      />
     </PackageConfigSectionContext.Provider>
   );
 }
 
-function LlmPromptWrapper() {
-  const { selectedPackageName, isWorkspaceRoot, rootTurboConfig } = useContext(
-    PackageConfigSectionContext,
-  );
-  const [details] = useSelectedPackageDetails();
-
-  if (!(details && selectedPackageName)) {
-    return null;
-  }
-
-  return (
-    <LlmPromptSection
-      isWorkspaceRoot={isWorkspaceRoot}
-      localTurboConfig={details.turboConfig as TurboConfig | null}
-      packageName={selectedPackageName}
-      rootTurboConfig={rootTurboConfig}
-      scripts={details.packageJson.scripts ?? {}}
-    />
-  );
-}
+type PackageWithIssues = {
+  name: string;
+  path: string;
+  configType: string;
+  isWorkspaceRoot: boolean;
+  errorCount: number;
+  warningCount: number;
+};
 
 type PackageSelectorProps = {
-  packages: Array<{
-    name: string;
-    path: string;
-    configType: string;
-    isWorkspaceRoot: boolean;
-  }>;
+  packages: Array<PackageWithIssues>;
 };
 
 function PackageSelector({ packages }: PackageSelectorProps) {
@@ -386,6 +441,18 @@ function PackageSelector({ packages }: PackageSelectorProps) {
                 <span className='text-muted-foreground text-xs'>
                   ({pkg.path})
                 </span>
+              )}
+              {pkg.errorCount > 0 && (
+                <span
+                  className='size-2 rounded-full bg-red-500'
+                  title={`${pkg.errorCount} error(s)`}
+                />
+              )}
+              {pkg.errorCount === 0 && pkg.warningCount > 0 && (
+                <span
+                  className='size-2 rounded-full bg-amber-500'
+                  title={`${pkg.warningCount} warning(s)`}
+                />
               )}
             </div>
           </SelectItem>
@@ -423,7 +490,9 @@ function ConfigFormUi() {
           ) : (
             <Tooltip>
               <TooltipTrigger asChild>
-                <TabsTrigger value='turbo.json'>turbo.json</TabsTrigger>
+                <span className='inline-flex'>
+                  <TabsTrigger value='turbo.json'>turbo.json</TabsTrigger>
+                </span>
               </TooltipTrigger>
               <TooltipContent className='flex flex-col gap-2 p-3'>
                 <p className='text-sm'>
@@ -445,7 +514,7 @@ function ConfigFormUi() {
         ) : (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span>
+              <span className='inline-flex'>
                 <TabsTrigger disabled value='turbo.json'>
                   turbo.json
                 </TabsTrigger>
@@ -771,6 +840,7 @@ function TurboJsonForm() {
         <div className='space-y-3'>
           {taskInfos.map((info) => (
             <TurboTaskRow
+              hideBadge={isWorkspaceRoot}
               info={info}
               key={info.taskName}
               onTaskChange={handleTaskChange}

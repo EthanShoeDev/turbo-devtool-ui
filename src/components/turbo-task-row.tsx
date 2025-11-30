@@ -24,6 +24,8 @@ type TurboTaskRowProps = {
     value: unknown,
   ) => void;
   disabled?: boolean;
+  /** Hide the status badge (useful when all tasks have the same status like rootTask) */
+  hideBadge?: boolean;
 };
 
 const statusBgColors: Record<TurboTaskStatus, string> = {
@@ -44,6 +46,7 @@ export function TurboTaskRow({
   info,
   onTaskChange,
   disabled = false,
+  hideBadge = false,
 }: TurboTaskRowProps) {
   const { taskName, task, status, tooltipText, rootTask } = info;
 
@@ -68,42 +71,44 @@ export function TurboTaskRow({
     >
       <div className='flex items-center justify-between gap-2'>
         <span className='font-medium font-mono text-sm'>{taskName}</span>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Badge
-              className='cursor-help'
-              variant={
-                turboTaskStatusToBadgeVariant[status] as
-                  | 'turboTask'
-                  | 'inherited'
-                  | 'override'
-                  | 'rootOnly'
-              }
-            >
-              {turboTaskStatusLabels[status]}
-            </Badge>
-          </TooltipTrigger>
-          <TooltipContent className='max-w-xs'>
-            <p>{tooltipText}</p>
-            {rootTask && status === 'overrides' && (
-              <div className='mt-2 border-border border-t pt-2'>
-                <p className='mb-1 text-muted-foreground text-xs'>
-                  Root config:
-                </p>
-                {rootTask.dependsOn && (
-                  <p className='text-xs'>
-                    dependsOn: {rootTask.dependsOn.join(', ')}
+        {!hideBadge && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Badge
+                className='cursor-help'
+                variant={
+                  turboTaskStatusToBadgeVariant[status] as
+                    | 'turboTask'
+                    | 'inherited'
+                    | 'override'
+                    | 'rootOnly'
+                }
+              >
+                {turboTaskStatusLabels[status]}
+              </Badge>
+            </TooltipTrigger>
+            <TooltipContent className='max-w-xs'>
+              <p>{tooltipText}</p>
+              {rootTask && status === 'overrides' && (
+                <div className='mt-2 border-border border-t pt-2'>
+                  <p className='mb-1 text-muted-foreground text-xs'>
+                    Root config:
                   </p>
-                )}
-                {rootTask.outputs && (
-                  <p className='text-xs'>
-                    outputs: {rootTask.outputs.join(', ')}
-                  </p>
-                )}
-              </div>
-            )}
-          </TooltipContent>
-        </Tooltip>
+                  {rootTask.dependsOn && (
+                    <p className='text-xs'>
+                      dependsOn: {rootTask.dependsOn.join(', ')}
+                    </p>
+                  )}
+                  {rootTask.outputs && (
+                    <p className='text-xs'>
+                      outputs: {rootTask.outputs.join(', ')}
+                    </p>
+                  )}
+                </div>
+              )}
+            </TooltipContent>
+          </Tooltip>
+        )}
       </div>
 
       <div className='mt-3 space-y-2'>

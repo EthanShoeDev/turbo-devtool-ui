@@ -1,7 +1,6 @@
-import { FileJson2, Loader2 } from 'lucide-react';
+import { Check, FileJson2, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 type QuickActionsProps = {
   packageName: string;
@@ -36,58 +35,44 @@ export function QuickActions({
   }
 
   return (
-    <Card className='border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30'>
-      <CardHeader className='pb-2'>
-        <CardTitle className='flex items-center gap-2 text-base'>
-          <FileJson2 className='size-4 text-amber-600' />
-          Quick Actions
-        </CardTitle>
-      </CardHeader>
-      <CardContent className='space-y-3'>
-        {needsConversion && (
-          <div className='space-y-2'>
-            <p className='text-muted-foreground text-sm'>
-              {configType === 'none' ? (
-                <>
-                  <strong>{packageName}</strong> has no turbo config. Create one
-                  with JSONC support for comments.
-                </>
-              ) : (
-                <>
-                  <strong>{packageName}</strong> uses <code>turbo.json</code>.
-                  Convert to JSONC for comment support.
-                </>
-              )}
-            </p>
-            <Button
-              className='w-full'
-              disabled={isConverting}
-              onClick={handleConvert}
-              size='sm'
-              variant='outline'
-            >
-              {isConverting ? (
-                <>
-                  <Loader2 className='mr-2 size-4 animate-spin' />
-                  Converting...
-                </>
-              ) : (
-                <>
-                  <FileJson2 className='mr-2 size-4' />
-                  {configType === 'none'
-                    ? 'Create turbo.jsonc'
-                    : 'Convert to turbo.jsonc'}
-                </>
-              )}
-            </Button>
-          </div>
+    <div className='flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-900 dark:bg-amber-950/30'>
+      <FileJson2 className='size-4 shrink-0 text-amber-600' />
+      <span className='flex-1 truncate text-muted-foreground text-sm'>
+        {conversionSuccess ? (
+          <span className='flex items-center gap-1.5 text-green-600 dark:text-green-400'>
+            <Check className='size-4' />
+            Converted to turbo.jsonc
+          </span>
+        ) : configType === 'none' ? (
+          <>
+            <span className='font-medium'>{packageName}</span> has no turbo
+            config
+          </>
+        ) : (
+          <>
+            <span className='font-medium'>{packageName}</span> uses turbo.json
+          </>
         )}
-        {conversionSuccess && (
-          <p className='text-green-600 text-sm dark:text-green-400'>
-            Successfully converted to turbo.jsonc!
-          </p>
-        )}
-      </CardContent>
-    </Card>
+      </span>
+      {needsConversion && (
+        <Button
+          disabled={isConverting}
+          onClick={handleConvert}
+          size='sm'
+          variant='outline'
+        >
+          {isConverting ? (
+            <>
+              <Loader2 className='mr-1.5 size-3 animate-spin' />
+              Converting
+            </>
+          ) : configType === 'none' ? (
+            'Create .jsonc'
+          ) : (
+            'Convert to .jsonc'
+          )}
+        </Button>
+      )}
+    </div>
   );
 }

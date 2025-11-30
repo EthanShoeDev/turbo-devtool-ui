@@ -162,8 +162,50 @@ export class InternalServerError extends Schema.TaggedError<InternalServerError>
   HttpApiSchema.annotations({ status: 500 }),
 ) {}
 
+// Directory listing schemas
+export const DirectoryEntrySchema = Schema.Struct({
+  name: Schema.String,
+  isDirectory: Schema.Boolean,
+});
+
+export const ListDirectoryResponseSchema = Schema.Struct({
+  path: Schema.String,
+  entries: Schema.Array(DirectoryEntrySchema),
+});
+
+export const SetWorkingDirectoryResponseSchema = Schema.Struct({
+  path: Schema.String,
+  isValidTurboWorkspace: Schema.Boolean,
+});
+
+// Filesystem group for directory operations
+const filesystemGroup = HttpApiGroup.make('filesystem')
+  .add(
+    HttpApiEndpoint.get('ListDirectory', '/list')
+      .setUrlParams(Schema.Struct({ path: Schema.String }))
+      .annotate(OpenApi.Summary, 'List directory contents')
+      .addSuccess(ListDirectoryResponseSchema),
+  )
+  .add(
+    HttpApiEndpoint.get('GetCurrentWorkingDirectory', '/cwd')
+      .annotate(OpenApi.Summary, 'Get the current working directory')
+      .addSuccess(Schema.Struct({ path: Schema.String })),
+  )
+  .add(
+    HttpApiEndpoint.post('SetWorkingDirectory', '/cwd')
+      .setPayload(Schema.Struct({ path: Schema.String }))
+      .annotate(OpenApi.Summary, 'Set the working directory')
+      .annotate(
+        OpenApi.Description,
+        'Changes the server working directory. Returns whether the path is a valid turbo workspace.',
+      )
+      .addSuccess(SetWorkingDirectoryResponseSchema),
+  )
+  .prefix('/fs');
+
 export const ApiHttpApiContract = HttpApi.make('api')
   .annotate(OpenApi.Description, 'Turbo Devtools UI API')
   .add(packagesGroup)
+  .add(filesystemGroup)
   .addError(InternalServerError)
   .prefix(BASE_PREFIX);

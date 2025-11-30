@@ -1,11 +1,17 @@
-import { FolderOpen, Package } from 'lucide-react';
+import { Package } from 'lucide-react';
+import { CwdSelector } from '@/components/cwd-selector';
 
 type PageHeaderProps = {
   cwd: string;
   packageManager: string;
+  onCwdChange?: (newCwd: string) => void;
 };
 
-export function PageHeader({ cwd, packageManager }: PageHeaderProps) {
+export function PageHeader({
+  cwd,
+  packageManager,
+  onCwdChange,
+}: PageHeaderProps) {
   return (
     <header className='border-border border-b bg-card px-6 py-4'>
       <div className='flex items-center justify-between'>
@@ -21,11 +27,8 @@ export function PageHeader({ cwd, packageManager }: PageHeaderProps) {
           </div>
         </div>
         <div className='flex items-center gap-6'>
-          <div className='flex items-center gap-2 rounded-lg bg-muted px-3 py-2'>
-            <FolderOpen className='size-4 text-muted-foreground' />
-            <code className='max-w-[400px] truncate font-mono text-sm'>
-              {cwd}
-            </code>
+          <div className='w-[300px]'>
+            <CwdSelector currentCwd={cwd} onCwdChange={onCwdChange} />
           </div>
           <div className='flex items-center gap-2 text-muted-foreground text-sm'>
             <span>Package Manager:</span>

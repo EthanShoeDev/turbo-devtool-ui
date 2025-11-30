@@ -159,3 +159,30 @@ const { collectionOptions: detailsCollectionOptions } =
   });
 
 export const detailsCollection = createCollection(detailsCollectionOptions);
+
+// Filesystem API functions
+export const listDirectoryQueryKey = (path: string) =>
+  ['fs', 'list', path] as const;
+
+export const listDirectoryEffect = (path: string) =>
+  Effect.gen(function* () {
+    const api = yield* ApiClient;
+    return yield* api.filesystem.ListDirectory({
+      urlParams: { path },
+    });
+  });
+
+export const listDirectoryQueryOptions = (path: string) =>
+  eq.queryOptions({
+    queryKey: listDirectoryQueryKey(path),
+    queryFn: () => listDirectoryEffect(path),
+    staleTime: 30_000, // Cache for 30 seconds
+  });
+
+export const setWorkingDirectoryEffect = (path: string) =>
+  Effect.gen(function* () {
+    const api = yield* ApiClient;
+    return yield* api.filesystem.SetWorkingDirectory({
+      payload: { path },
+    });
+  });

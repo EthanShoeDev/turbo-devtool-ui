@@ -252,19 +252,25 @@ This means if your API returns `{ packageManager, packages: [...] }` and you use
 # Turborepo Configuration Review
 
 ## Context
+
 - Package: {name}
 - Is workspace root: Yes/No
 - Local/Root turbo config info
 
 ## Detected Issues
+
 ### Errors (must fix)
+
 ### Warnings (should fix)
+
 ### Suggestions
 
 ## Turborepo Best Practices
+
 {comprehensive tips}
 
 ## Task
+
 {instructions for AI}
 ```
 
@@ -289,3 +295,133 @@ Created `docs/proposals.md` with detailed proposals for:
 - `TurboTaskInfo` - Information about a task's inheritance status
 - `TurboConfigWarning` - Warning types for config issues
 - `CollectedIssue` - Unified issue type for LLM prompt generation
+
+---
+
+## UI Improvement Plan - Round 4 ✅
+
+### 1. Configurable CWD with Directory Combobox ✅
+
+**Implemented:**
+
+- **New API Endpoints** in `src/services/api-contract.ts` and `api-live.ts`:
+
+  - `GET /api/fs/list?path=...` - List directory contents (returns name and isDirectory for each entry)
+  - `GET /api/fs/cwd` - Get current working directory
+  - `POST /api/fs/cwd` - Set working directory (validates path exists and has turbo.json)
+
+- **CWD Selector Component** (`src/components/cwd-selector.tsx`):
+
+  - Uses Popover + Command pattern from shadcn
+  - Directory typeahead: detects when input ends with `/` and lists that directory
+  - Shows only directories, sorted alphabetically
+  - Loading spinner while fetching
+  - Caches directory listings with TanStack Query (30-second stale time)
+  - "Set as Working Directory" button validates and applies change
+
+- **State Reset on CWD Change**:
+
+  - When CWD changes, `queryClient.invalidateQueries()` is called
+  - All TanStack Query caches are invalidated
+  - UI automatically reloads with data from new working directory
+
+- **PageHeader Integration**:
+  - Replaced static CWD display with `CwdSelector` component
+  - `onCwdChange` callback passed from `AppContent`
+
+### 2. Root Config Card Layout (1-line with tags) ✅
+
+**Implemented:**
+
+- Updated `RootConfigPanel` in `src/routes/index.tsx`
+- Task cards now use single-line flex layout
+- Tags (root only, dependsOn, with, no cache, persistent) appear on right side
+- Cards wrap to multiple lines only when needed
+
+### 3. Fixed turbo.json Tab Styling ✅
+
+**Problem:** When `TabsTrigger` was wrapped with `TooltipTrigger asChild`, the `data-slot` attribute changed from `tabs-trigger` to `tooltip-trigger`, breaking the active state styling.
+
+**Solution:** Wrapped `TabsTrigger` in `<span className='inline-flex'>` so `TooltipTrigger` targets the span instead of the tab button directly.
+
+### 4. Removed Redundant Root Task Badges ✅
+
+**Problem:** When viewing root turbo.json in the editor, every task showed "Root Task" badge, which was redundant.
+
+**Solution:**
+
+- Added `hideBadge` prop to `TurboTaskRow` component
+- When `isWorkspaceRoot` is true, badges are hidden
+- Task rows still show color-coding for visual organization
+
+### 5. Compact Quick Actions ✅
+
+**Implemented:**
+
+- Completely redesigned `src/components/quick-actions.tsx`
+- Changed from Card-based layout to compact inline flex layout
+- Single line with icon, message, and action button
+- Uses amber border/background for warning appearance
+- Much smaller footprint in the UI
+
+### 6. Package Dropdown Issue Indicators ✅
+
+**Implemented:**
+
+- Added issue computation in `PackageConfigSection`:
+
+  - Queries all package details via `detailsCollection`
+  - Computes issues for each package using `collectAllIssues()`
+  - Tracks `errorCount` and `warningCount` per package
+
+- Updated `PackageSelector`:
+  - New `PackageWithIssues` type with error/warning counts
+  - Red dot indicator for packages with errors
+  - Amber dot indicator for packages with warnings (but no errors)
+  - Tooltip on hover shows issue count
+
+### 7. Global Problems Panel with Tabs ✅
+
+**Implemented:**
+
+- Created `src/components/global-problems-panel.tsx` with tabbed interface:
+
+  - **All Issues** tab: Problems grouped by package, click to navigate
+  - **Current Package** tab: Issues for selected package only
+  - **AI Assistant** tab: Integrated LLM prompt section
+
+- Tab headers show issue count badges
+- Issues display with severity icons (error/warning/info)
+- Click on package name navigates to that package
+
+### 8. Moved LLM Assistant to Global Problems ✅
+
+**Implemented:**
+
+- Updated `src/components/llm-prompt-section.tsx`:
+
+  - New props interface for integration with GlobalProblemsPanel
+  - Supports both legacy (standalone) and new (integrated) usage
+  - Added scope selector: "Current Package" vs "All Packages"
+  - Workspace-wide prompt includes all packages with issues
+
+- Removed `LlmPromptWrapper` from `PackageConfigSection`
+- LLM functionality now accessed via Global Problems Panel "AI Assistant" tab
+
+### Architecture Notes
+
+**New Context Properties:**
+
+- `PackageConfigSectionContext` now exports `allPackageDetails` for Global Problems Panel
+- Type: `Array<{ packageJson: { name, scripts? }, turboConfig, isWorkspaceRoot }>`
+
+**File System API Design:**
+
+- Directory listing returns only name and isDirectory boolean
+- Results sorted: directories first, then alphabetically
+- Validation on SetWorkingDirectory checks for turbo.json/turbo.jsonc
+
+**Query Key Structure:**
+
+- Directory listings: `['fs', 'list', path]`
+- Stale time of 30 seconds for directory caches (frequently changing data)

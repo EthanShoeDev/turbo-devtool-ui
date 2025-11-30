@@ -24,7 +24,9 @@ import {
 } from '@/services/api-contract';
 
 export const BASE_PREFIX = '/api';
-const WORKING_DIRECTORY = '/home/ethan/listening-astro';
+
+// Mutable working directory - updated when user changes CWD via the UI
+let workingDirectory = '/home/ethan/listening-astro';
 
 const sharedEndpointErrorMapping = <A, E, R>(
   handlerEffect: Effect.Effect<
@@ -72,9 +74,9 @@ const lsPackages = Effect.gen(function* () {
   const turboLsOutput = yield* turboLsCommand();
 
   // Get workspace root package info
-  const rootFiles = yield* fs.readDirectory(WORKING_DIRECTORY);
+  const rootFiles = yield* fs.readDirectory(workingDirectory);
   const rootPackageJsonRaw = yield* fs.readFileString(
-    path.join(WORKING_DIRECTORY, 'package.json'),
+    path.join(workingDirectory, 'package.json'),
   );
   const rootPackageJson = yield* Effect.try({
     try: () => JSON.parse(rootPackageJsonRaw) as { name?: string },
@@ -89,7 +91,7 @@ const lsPackages = Effect.gen(function* () {
   const packageItems = yield* Effect.all(
     turboLsOutput.packages.items.map((item) =>
       Effect.gen(function* () {
-        const dirPath = path.join(WORKING_DIRECTORY, item.path);
+        const dirPath = path.join(workingDirectory, item.path);
         yield* Effect.log(`Reading directory: ${dirPath}`);
         const files = yield* fs.readDirectory(dirPath);
 
@@ -113,7 +115,7 @@ const lsPackages = Effect.gen(function* () {
 
   const resp: typeof ListPackagesResponseSchema.Type = {
     packageManager: turboLsOutput.packageManager,
-    path: WORKING_DIRECTORY,
+    path: workingDirectory,
     packages: {
       count: turboLsOutput.packages.count + 1,
       items: [rootItem, ...packageItems],
@@ -131,7 +133,7 @@ const turboLsCommand = () =>
       '--output',
       'json',
     ).pipe(
-      Command.workingDirectory(WORKING_DIRECTORY),
+      Command.workingDirectory(workingDirectory),
       Command.runInShell(true),
       Command.string,
     );
@@ -156,7 +158,7 @@ const resolvePathFromPackageName = (packageName: string) =>
 
     // Check if this is the workspace root
     const rootPackageJsonRaw = yield* fs.readFileString(
-      path.join(WORKING_DIRECTORY, 'package.json'),
+      path.join(workingDirectory, 'package.json'),
     );
     const rootPackageJson = yield* Effect.try({
       try: () => JSON.parse(rootPackageJsonRaw) as { name?: string },
@@ -192,7 +194,7 @@ const getPackageDetails = (packageName: string) =>
     const path = yield* Path.Path;
 
     const turboConfPathFn = (confType: 'json' | 'jsonc') =>
-      path.join(WORKING_DIRECTORY, pkgPath, `turbo.${confType}`);
+      path.join(workingDirectory, pkgPath, `turbo.${confType}`);
 
     const turboConfPath = yield* Effect.gen(function* () {
       if (yield* fs.exists(turboConfPathFn('jsonc')))
@@ -217,7 +219,7 @@ const getPackageDetails = (packageName: string) =>
     });
 
     const packageJsonPath = path.join(
-      WORKING_DIRECTORY,
+      workingDirectory,
       pkgPath,
       'package.json',
     );
@@ -245,7 +247,7 @@ const ensureTurboConfigUsesJsonc = (packageName: string) =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const turboJsoncConfigPath = path.join(
-      WORKING_DIRECTORY,
+      workingDirectory,
       pkgPath,
       'turbo.jsonc',
     );
@@ -254,7 +256,7 @@ const ensureTurboConfigUsesJsonc = (packageName: string) =>
       return;
     }
     const turboJsonConfigPath = path.join(
-      WORKING_DIRECTORY,
+      workingDirectory,
       pkgPath,
       'turbo.json',
     );
@@ -287,7 +289,7 @@ const updatePackageDetails = (
     // Update package.json scripts if provided
     if (payload.packageJsonScripts) {
       const packageJsonPath = path.join(
-        WORKING_DIRECTORY,
+        workingDirectory,
         pkgPath,
         'package.json',
       );
@@ -322,7 +324,7 @@ const updatePackageDetails = (
     // Update turbo config if provided
     if (payload.turboConfig) {
       const turboConfPathFn = (confType: 'json' | 'jsonc') =>
-        path.join(WORKING_DIRECTORY, pkgPath, `turbo.${confType}`);
+        path.join(workingDirectory, pkgPath, `turbo.${confType}`);
 
       const turboConfPath = yield* Effect.gen(function* () {
         if (yield* fs.exists(turboConfPathFn('jsonc')))
@@ -388,6 +390,149 @@ const packagesHttpGroup = HttpApiBuilder.group(
       ),
 );
 
+// Filesystem handlers
+const listDirectory = (dirPath: string) =>
+  Effect.gen(function* () {
+    yield* Effect.log(`Listing directory: ${dirPath}`);
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    // Normalize path - handle relative paths
+    const absolutePath = path.isAbsolute(dirPath)
+      ? dirPath
+      : path.join(workingDirectory, dirPath);
+
+    // Check if path exists
+    const pathExists = yield* fs.exists(absolutePath);
+    if (!pathExists) {
+      return {
+        path: absolutePath,
+        entries: [],
+      };
+    }
+
+    // Check if it's a directory
+    const stat = yield* fs.stat(absolutePath);
+    if (stat.type !== 'Directory') {
+      return {
+        path: absolutePath,
+        entries: [],
+      };
+    }
+
+    // List directory contents
+    const files = yield* fs.readDirectory(absolutePath);
+
+    // Get info about each entry, handling broken symlinks gracefully
+    const entries = yield* Effect.all(
+      files.map((name) =>
+        Effect.gen(function* () {
+          const entryPath = path.join(absolutePath, name);
+          // Use catchAll to handle broken symlinks and other stat errors
+          const statResult = yield* fs
+            .stat(entryPath)
+            .pipe(Effect.catchAll(() => Effect.succeed(null)));
+
+          // If stat failed (broken symlink, permission denied, etc.), skip or mark as file
+          if (!statResult) {
+            return {
+              name,
+              isDirectory: false,
+            };
+          }
+
+          return {
+            name,
+            isDirectory: statResult.type === 'Directory',
+          };
+        }),
+      ),
+    );
+
+    // Sort: directories first, then alphabetically
+    entries.sort((a, b) => {
+      if (a.isDirectory && !b.isDirectory) return -1;
+      if (!a.isDirectory && b.isDirectory) return 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    return {
+      path: absolutePath,
+      entries,
+    };
+  });
+
+const getCurrentWorkingDirectory = () =>
+  Effect.succeed({ path: workingDirectory });
+
+const setWorkingDirectory = (newPath: string) =>
+  Effect.gen(function* () {
+    yield* Effect.log(`Setting working directory to: ${newPath}`);
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    // Normalize path
+    const absolutePath = path.isAbsolute(newPath)
+      ? newPath
+      : path.resolve(newPath);
+
+    // Check if path exists
+    const pathExists = yield* fs.exists(absolutePath);
+    if (!pathExists) {
+      return yield* Effect.fail(
+        new InternalServerError({
+          message: `Path does not exist: ${absolutePath}`,
+        }),
+      );
+    }
+
+    // Check if it's a directory
+    const stat = yield* fs.stat(absolutePath);
+    if (stat.type !== 'Directory') {
+      return yield* Effect.fail(
+        new InternalServerError({
+          message: `Path is not a directory: ${absolutePath}`,
+        }),
+      );
+    }
+
+    // Check if it has a turbo.json or turbo.jsonc
+    const hasTurboJson = yield* fs.exists(
+      path.join(absolutePath, 'turbo.json'),
+    );
+    const hasTurboJsonc = yield* fs.exists(
+      path.join(absolutePath, 'turbo.jsonc'),
+    );
+    const isValidTurboWorkspace = hasTurboJson || hasTurboJsonc;
+
+    // Update the working directory if it's a valid turbo workspace
+    if (isValidTurboWorkspace) {
+      workingDirectory = absolutePath;
+      yield* Effect.log(`Working directory updated to: ${absolutePath}`);
+    }
+
+    return {
+      path: absolutePath,
+      isValidTurboWorkspace,
+    };
+  });
+
+const filesystemHttpGroup = HttpApiBuilder.group(
+  ApiHttpApiContract,
+  'filesystem',
+  (handlers) =>
+    handlers
+      .handle('ListDirectory', ({ urlParams }) =>
+        listDirectory(urlParams.path).pipe(sharedEndpointErrorMapping),
+      )
+      .handle('GetCurrentWorkingDirectory', () =>
+        getCurrentWorkingDirectory().pipe(sharedEndpointErrorMapping),
+      )
+      .handle('SetWorkingDirectory', ({ payload }) =>
+        setWorkingDirectory(payload.path).pipe(sharedEndpointErrorMapping),
+      ),
+);
+
 const docsLayer = Layer.mergeAll(
   HttpApiSwagger.layer({
     path: `${BASE_PREFIX}/docs-swagger`,
@@ -408,6 +553,7 @@ const docsLayer = Layer.mergeAll(
 
 const baseApiLayer = HttpApiBuilder.api(ApiHttpApiContract).pipe(
   Layer.provide(packagesHttpGroup),
+  Layer.provide(filesystemHttpGroup),
 );
 
 export const ApiImplLive = Layer.provideMerge(docsLayer, baseApiLayer);
